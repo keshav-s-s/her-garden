@@ -47,8 +47,10 @@ const garden = new HerGardenScene(canvas, CONFIG, {
   },
 });
 
-// Load the default local photo (`public/photo.jpg`)
-garden.loadPhoto(CONFIG.photoPath).catch((err) => {
+// Load the default local photo (`public/photo.jpg`) with automatic build cache-busting
+const buildId = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : Date.now();
+const defaultPhotoUrl = `${CONFIG.photoPath}${CONFIG.photoPath.includes('?') ? '&' : '?'}v=${buildId}`;
+garden.loadPhoto(defaultPhotoUrl).catch((err) => {
   console.error('Could not load default photo:', err);
 });
 
