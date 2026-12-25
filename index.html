@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#05030b" />
+    <title>A Garden Made of You</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@300;400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- Tap-to-begin screen (unlocks audio cleanly on mobile & desktop) -->
+      <div id="intro-overlay" class="overlay visible">
+        <div class="intro-card">
+          <div class="intro-blossom" aria-hidden="true">✿</div>
+          <h1 id="intro-title">You said you wanted flowers.</h1>
+          <p id="intro-subtitle">So I grew a whole garden into you.</p>
+          <button id="start-btn" class="primary-btn" type="button">
+            <span>Open Garden</span>
+            <span class="btn-glow"></span>
+          </button>
+          <p class="intro-hint">Tap to begin · sound on</p>
+        </div>
+      </div>
+
+      <!-- Subtle poetic captions during playback -->
+      <div id="story-caption" class="story-caption" aria-live="polite"></div>
+
+      <!-- Final reveal message -->
+      <div id="reveal-footer" class="reveal-footer">
+        <p id="closing-line" class="closing-line"></p>
+        <p class="drag-hint">Drag gently to look around</p>
+      </div>
+
+      <!-- Discreet bottom controls (appear once started) -->
+      <div id="controls" class="controls">
+        <button id="replay-btn" class="icon-btn" type="button" title="Replay">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+        <button id="mute-btn" class="icon-btn" type="button" title="Toggle sound">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="23" y1="9" x2="17" y2="15" />
+            <line x1="17" y1="9" x2="23" y2="15" />
+          </svg>
+        </button>
+        <button id="photo-btn" class="icon-btn" type="button" title="Try another photo">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Hidden local file input for instant photo preview -->
+      <input id="photo-input" type="file" accept="image/*" class="hidden" />
+
+      <!-- Drag-and-drop photo indicator -->
+      <div id="drop-zone" class="drop-zone">
+        <div class="drop-zone-box">
+          <span class="drop-icon">🌸</span>
+          <p>Drop a photo to turn it into flowers</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
