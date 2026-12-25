@@ -31,8 +31,8 @@ export const CONFIG = {
 
   // Portrait crop & framing (0.5, 0.5 = exact center of image)
   // Adjust slightly if a different photo has the face higher/lower or left/right
-  portraitFocusX: 0.54,
-  portraitFocusY: 0.44,
+  portraitFocusX: 0.56,
+  portraitFocusY: 0.48,
   portraitZoom: 1.12,
 
   // Performance / density tuning
