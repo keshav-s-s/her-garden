@@ -142,6 +142,8 @@ export class HerGardenScene {
     this._initRenderer();
     this._initEnvironment();
     this._initFireflies();
+    this._initShootingStars();
+    this._initBokeh();
     this._initButterflies();
     this._buildCameraPaths();
     this._bindEvents();
@@ -170,9 +172,11 @@ export class HerGardenScene {
     this.scene.fog = new THREE.FogExp2(0x05020d, 0.0105);
 
     const aspect = window.innerWidth / window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.1, 240);
+    this.camera = new THREE.PerspectiveCamera(52, aspect, 0.1, 240);
     this.camera.position.copy(this.camPosCurrent);
     this.camera.lookAt(this.camLookCurrent);
+    this.currentFov = 52;
+    this.currentRoll = 0;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.flowerAtlas = createFlowerAtlasTexture(maxAniso);
@@ -188,22 +192,23 @@ export class HerGardenScene {
   _buildCameraPaths() {
     const aspect = window.innerWidth / window.innerHeight;
     const isNarrow = aspect < 0.85;
-    const heartH = isNarrow ? 36 / Math.max(0.55, aspect * 1.25) : 27.5;
-    const portraitDist = isNarrow ? 22.0 / Math.max(0.52, aspect * 1.22) : 23.8;
+    const heartH = isNarrow ? 34 / Math.max(0.55, aspect * 1.25) : 25.5;
+    // Slightly further for dramatic 40-deg telephoto portrait compression!
+    const portraitDist = isNarrow ? 25.2 / Math.max(0.52, aspect * 1.22) : 26.8;
     this.portraitDist = portraitDist;
     this.heartHeight = heartH;
 
-    // Unified sweeping camera position spline:
-    // High overhead heart -> graceful helical descent -> low skim over moonlit petals -> tender rise to her portrait
+    // Dramatic cinema crane/drone spline:
+    // High heart reveal -> sweeping banked dive right through the roses -> moonlit low skim -> grand crane-up to telephoto portrait
     this.camPosCurve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(0.0, heartH, 6.8),
-        new THREE.Vector3(9.5, heartH * 0.72, 4.2),
-        new THREE.Vector3(10.8, 10.5, -6.5),
-        new THREE.Vector3(1.5, 3.2, -10.8),
-        new THREE.Vector3(-8.8, 1.85, -3.5),
-        new THREE.Vector3(-7.6, 3.4, 7.8),
-        new THREE.Vector3(-2.6, 8.2, portraitDist * 0.78),
+        new THREE.Vector3(0.0, heartH, 7.5),
+        new THREE.Vector3(11.5, heartH * 0.65, 5.2),
+        new THREE.Vector3(12.2, 8.2, -7.2),
+        new THREE.Vector3(1.8, 2.2, -11.5),
+        new THREE.Vector3(-9.8, 1.35, -3.2),
+        new THREE.Vector3(-8.2, 3.2, 8.8),
+        new THREE.Vector3(-2.4, 8.6, portraitDist * 0.78),
         new THREE.Vector3(0.0, 11.4, portraitDist),
       ],
       false,
@@ -462,6 +467,185 @@ export class HerGardenScene {
 
     this.fireflies = new THREE.Points(geo, mat);
     this.scene.add(this.fireflies);
+  }
+
+  /**
+   * Graceful shooting stars streaking across the starry sky during the flight & reveal.
+   */
+  _initShootingStars() {
+    this.shootingStars = [];
+    const specs = [
+      { delay: 5.2, period: 13.0, start: [-28, 34, -48], dir: [26, -11, 2], len: 7.5 },
+      { delay: 9.4, period: 15.5, start: [30, 38, -52], dir: [-28, -12, 3], len: 8.5 },
+      { delay: 14.2, period: 17.0, start: [-22, 36, -50], dir: [24, -9, 2], len: 7.0 },
+      { delay: 19.5, period: 19.0, start: [24, 32, -46], dir: [-22, -10, 2], len: 6.5 },
+    ];
+
+    for (const sp of specs) {
+      const positions = new Float32Array(6); // 2 vertices (head + tail)
+      const colors = new Float32Array([
+        1.0, 0.98, 0.92, // bright warm head
+        0.55, 0.72, 1.0, // fading icy tail
+      ]);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const mat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(geo, mat);
+      this.scene.add(line);
+      this.shootingStars.push({ ...sp, line, geo, mat });
+    }
+  }
+
+  _updateShootingStars(t) {
+    for (const st of this.shootingStars) {
+      if (t < st.delay) {
+        st.mat.opacity = 0;
+        continue;
+      }
+      const cycle = (t - st.delay) % st.period;
+      const dur = 1.15;
+      if (cycle > dur) {
+        st.mat.opacity = 0;
+        continue;
+      }
+      const p = cycle / dur;
+      const ease = 1 - Math.pow(1 - p, 2.2);
+      const fade = Math.sin(p * Math.PI);
+
+      const hx = st.start[0] + st.dir[0] * ease;
+      const hy = st.start[1] + st.dir[1] * ease;
+      const hz = st.start[2] + st.dir[2] * ease;
+
+      const tailLen = st.len * (0.4 + 0.6 * fade);
+      const dMag = Math.hypot(st.dir[0], st.dir[1], st.dir[2]) || 1;
+      const pos = st.geo.attributes.position.array;
+      pos[0] = hx;
+      pos[1] = hy;
+      pos[2] = hz;
+      pos[3] = hx - (st.dir[0] / dMag) * tailLen;
+      pos[4] = hy - (st.dir[1] / dMag) * tailLen;
+      pos[5] = hz - (st.dir[2] / dMag) * tailLen;
+      st.geo.attributes.position.needsUpdate = true;
+      st.mat.opacity = fade * 0.85;
+    }
+  }
+
+  /**
+   * Soft out-of-focus foreground cinema bokeh orbs for shallow depth-of-field romance.
+   */
+  _initBokeh() {
+    const bokehCanvas = document.createElement('canvas');
+    bokehCanvas.width = 128;
+    bokehCanvas.height = 128;
+    const bctx = bokehCanvas.getContext('2d');
+    const bg = bctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+    bg.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    bg.addColorStop(0.68, 'rgba(255, 245, 252, 0.35)');
+    bg.addColorStop(0.88, 'rgba(255, 255, 255, 0.42)'); // classic lens bokeh ring
+    bg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    bctx.fillStyle = bg;
+    bctx.fillRect(0, 0, 128, 128);
+    const bokehTex = new THREE.CanvasTexture(bokehCanvas);
+
+    const count = this.isMobile ? 12 : 20;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const size = new Float32Array(count);
+    const seed = new Float32Array(count);
+
+    let s = 31415;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    const palette = [
+      [1.0, 0.72, 0.86], // soft rose
+      [1.0, 0.86, 0.58], // warm gold
+      [0.78, 0.68, 1.0], // dreamy lavender
+    ];
+
+    for (let i = 0; i < count; i++) {
+      // Keep bokeh gently around the outer frame edges (never blocking her face)
+      const angle = (i / count) * Math.PI * 2 + rand() * 0.4;
+      const rad = 8.5 + rand() * 8.0;
+      pos[i * 3] = Math.cos(angle) * rad;
+      pos[i * 3 + 1] = 11.4 + Math.sin(angle) * (rad * 0.72);
+      pos[i * 3 + 2] = 6.5 + rand() * 7.5;
+
+      const p = palette[i % palette.length];
+      col[i * 3] = p[0];
+      col[i * 3 + 1] = p[1];
+      col[i * 3 + 2] = p[2];
+
+      size[i] = 14.0 + rand() * 20.0;
+      seed[i] = rand();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+
+    this.bokehUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: this.pixelRatio },
+      uTex: { value: bokehTex },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.bokehUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aSeed;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vPulse;
+
+        void main() {
+          vColor = aColor;
+          vec3 p = position;
+          p.x += sin(uTime * 0.25 + aSeed * 20.0) * 1.4;
+          p.y += cos(uTime * 0.22 + aSeed * 16.0) * 1.1;
+          vPulse = 0.55 + 0.45 * sin(uTime * 0.9 + aSeed * 30.0);
+
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(aSize * uPixelRatio * (110.0 / max(4.0, -mv.z)), 8.0, 120.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vPulse;
+
+        void main() {
+          vec4 tex = texture2D(uTex, gl_PointCoord);
+          float alpha = tex.a * uOpacity * vPulse * 0.14;
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(vColor * tex.rgb, alpha);
+        }
+      `,
+    });
+
+    this.bokeh = new THREE.Points(geo, mat);
+    this.scene.add(this.bokeh);
   }
 
   _initButterflies() {
@@ -727,6 +911,8 @@ export class HerGardenScene {
 
     this.flowerUniforms = {
       uTime: { value: 0 },
+      uWake: { value: 1.0 },
+      uShock: { value: 0.0 },
       uMorph: { value: 0 },
       uVortex: { value: 0 },
       uBeat: { value: 0 },
@@ -750,6 +936,8 @@ export class HerGardenScene {
         attribute float aSeed;
 
         uniform float uTime;
+        uniform float uWake;
+        uniform float uShock;
         uniform float uMorph;
         uniform float uVortex;
         uniform float uBeat;
@@ -770,6 +958,13 @@ export class HerGardenScene {
         void main() {
           // Outer petals peel off the ground first like a warm night breeze catching them
           float radial = clamp(length(position.xz) / 13.5, 0.0, 1.0);
+
+          // Dramatic opening bloom-in wave from heart center outward
+          float wakeWave = smoothstep(radial * 0.72, radial * 0.72 + 0.34, uWake);
+
+          // Golden-rose shockwave right before the petals lift off
+          float shockRing = exp(-pow((radial - uShock * 1.25) * 6.5, 2.0)) * step(0.01, uShock) * (1.0 - smoothstep(0.85, 1.0, uShock));
+
           float stagger = (1.0 - radial) * 0.22 + aSeed * 0.24;
           float mRaw = clamp((uMorph - stagger) / (1.0 - 0.46), 0.0, 1.0);
           float m = easeQuint(mRaw);
@@ -788,7 +983,7 @@ export class HerGardenScene {
 
           vec3 gPos = position;
           gPos.x += windA * 0.14 * (1.0 - m);
-          gPos.y += (breeze * 0.24 + beatWave * uBeat * 0.34) * (1.0 - m);
+          gPos.y += (breeze * 0.24 + beatWave * uBeat * 0.34 + shockRing * 1.35) * (1.0 - m);
           gPos.z += windB * 0.14 * (1.0 - m);
 
           // Portrait tender living breath (ultra-subtle on face, slightly freer on outer wreath)
@@ -814,16 +1009,17 @@ export class HerGardenScene {
           pos.z = mix(pos.z, swirledXZ.y * (1.0 + arc * 0.22), arc);
           pos.y += arc * (2.2 + aSeed * 2.8) + sin(m * 6.2831853 + aSeed * 9.0) * 0.35 * arc;
 
-          // Smooth color & size transition
-          vColor = mix(aGardenColor, aPortraitColor, smoothstep(0.22, 0.88, m));
+          // Smooth color & size transition (warm golden flash on the takeoff shockwave)
+          vec3 baseCol = mix(aGardenColor, aPortraitColor, smoothstep(0.22, 0.88, m));
+          vColor = mix(baseCol, vec3(1.0, 0.88, 0.72), shockRing * 0.55 * (1.0 - m));
           vType = aType;
 
           // Soft dew-lit fairy twinkle
           float flicker = 0.74 + 0.26 * sin(uTime * (2.1 + aSeed * 4.2) + aSeed * 50.0);
-          float beatGlow = 1.0 + uBeat * 0.18 * breeze * (1.0 - m * 0.75);
-          vGlow = mix(flicker * beatGlow, 0.94 + 0.09 * flicker, m);
+          float beatGlow = 1.0 + uBeat * 0.18 * breeze * (1.0 - m * 0.75) + shockRing * 0.45;
+          vGlow = mix(flicker * beatGlow * (0.28 + 0.72 * wakeWave), 0.94 + 0.09 * flicker, m);
 
-          float size = mix(aGardenSize, aPortraitSize, m);
+          float size = mix(aGardenSize * (0.35 + 0.65 * wakeWave), aPortraitSize, m);
           vec4 mv = modelViewMatrix * vec4(pos, 1.0);
           gl_Position = projectionMatrix * mv;
 
@@ -934,38 +1130,64 @@ export class HerGardenScene {
   }
 
   _updateTimeline(t, dt, beat) {
-    // Silky C2-continuous phase envelopes across an unhurried ~16.5s romantic journey
-    const camSplineU = smootherstep(1.4, 15.2, t);
-    const morphT = smootherstep(8.8, 16.0, t);
-    const vortexPeak = Math.sin(clamp((t - 8.4) / 7.2, 0, 1) * Math.PI);
+    // Speed-ramped cinematic pacing:
+    // Tender opening -> exhilarating swooping dive -> dreamy slow-motion lift & portrait crystallization
+    const uLinear = clamp((t - 1.2) / 14.2, 0, 1);
+    const camSplineU = smootherstep(0, 1, Math.pow(uLinear, 0.92));
+
+    const wakeT = smootherstep(0.0, 2.9, t);
+    const shockT = clamp((t - 7.5) / 2.6, 0, 1);
+    const morphT = smootherstep(8.4, 15.8, t);
+    const vortexPeak = Math.sin(clamp((t - 8.2) / 7.2, 0, 1) * Math.PI);
 
     if (this.flowerUniforms) {
       this.flowerUniforms.uTime.value = t;
+      this.flowerUniforms.uWake.value = wakeT;
+      this.flowerUniforms.uShock.value = shockT;
       this.flowerUniforms.uMorph.value = morphT;
       this.flowerUniforms.uVortex.value = vortexPeak;
       this.flowerUniforms.uBeat.value = beat;
     }
 
     this.starUniforms.uTime.value = t;
-    this.starUniforms.uOpacity.value = lerp(0.26, 0.96, smootherstep(3.8, 9.5, t));
+    this.starUniforms.uOpacity.value = lerp(0.26, 0.96, smootherstep(3.5, 9.2, t));
 
     this.fireflyUniforms.uTime.value = t;
-    this.moon.material.opacity = smootherstep(4.6, 9.8, t) * 0.9;
-    this.portraitAura.material.opacity = smootherstep(12.2, 16.2, t) * 0.85;
+    this._updateShootingStars(t);
+    this.bokehUniforms.uTime.value = t;
+    this.bokehUniforms.uOpacity.value = smootherstep(10.5, 15.2, t);
+
+    this.moon.material.opacity = smootherstep(4.4, 9.4, t) * 0.92;
+    this.portraitAura.material.opacity = smootherstep(12.0, 16.0, t) * 0.88;
 
     this.butterflyUniforms.uTime.value = t;
-    this.butterflyUniforms.uOpacity.value = smootherstep(4.0, 6.8, t);
-    this.butterflyUniforms.uRoam.value = smootherstep(4.6, 8.6, t);
+    this.butterflyUniforms.uOpacity.value = smootherstep(3.8, 6.4, t);
+    this.butterflyUniforms.uRoam.value = smootherstep(4.4, 8.2, t);
     this.butterflyUniforms.uVortex.value =
-      smootherstep(8.2, 12.0, t) * (1 - smootherstep(13.0, 16.0, t));
-    this.butterflyUniforms.uFrame.value = smootherstep(11.6, 16.2, t);
+      smootherstep(7.9, 11.8, t) * (1 - smootherstep(12.8, 15.8, t));
+    this.butterflyUniforms.uFrame.value = smootherstep(11.4, 16.0, t);
 
     // Sample unified cinematic Catmull-Rom camera spline
     this.camPosCurve.getPointAt(camSplineU, this.camPosTarget);
     this.camLookCurve.getPointAt(camSplineU, this.camLookTarget);
 
+    // Dynamic Cinema Lens FOV:
+    // Wide 52° -> exhilarating 58° during low floral swoop -> intimate 40° telephoto portrait compression!
+    const swoopFov = 52 + 6.5 * Math.sin(clamp((t - 2.6) / 6.2, 0, 1) * Math.PI);
+    const targetFov = lerp(swoopFov, 40.5, smootherstep(8.2, 15.2, t));
+    this.currentFov = lerp(this.currentFov, targetFov, 1 - Math.exp(-dt * 3.2));
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Subtle Hollywood drone/Steadicam banking roll during the helical swoop
+    const bankArc = Math.sin(clamp((t - 2.2) / 9.2, 0, 1) * Math.PI);
+    const targetRoll = bankArc * Math.sin((t - 2.2) * 0.65) * 0.11;
+    this.currentRoll = lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 3.0));
+
     // Blend in silky living breath & interactive drag parallax once arrived at portrait
-    const arriveBlend = smootherstep(13.8, 16.4, t);
+    const arriveBlend = smootherstep(13.6, 16.2, t);
     const orbitDamp = 1 - Math.exp(-dt * 4.2);
     this.orbitX = lerp(this.orbitX, this.targetOrbitX, orbitDamp);
     this.orbitY = lerp(this.orbitY, this.targetOrbitY, orbitDamp);
@@ -982,18 +1204,19 @@ export class HerGardenScene {
       this.camLookTarget.lerp(new THREE.Vector3(0, 11.4, 0), arriveBlend);
     }
 
-    // Critically-damped exponential camera inertia for buttery-smooth 60fps+ motion
-    const camDamp = 1 - Math.exp(-dt * 5.5);
+    // Critically-damped exponential camera inertia for buttery-smooth cinema glide
+    const camDamp = 1 - Math.exp(-dt * 5.2);
     this.camPosCurrent.lerp(this.camPosTarget, camDamp);
     this.camLookCurrent.lerp(this.camLookTarget, camDamp);
 
     this.camera.position.copy(this.camPosCurrent);
     this.camera.lookAt(this.camLookCurrent);
+    this.camera.rotateZ(this.currentRoll);
 
     if (this.callbacks.onProgress) {
       this.callbacks.onProgress(t);
     }
-    if (!this.revealShown && t >= 15.6) {
+    if (!this.revealShown && t >= 15.4) {
       this.revealShown = true;
       if (this.callbacks.onReveal) this.callbacks.onReveal();
     }

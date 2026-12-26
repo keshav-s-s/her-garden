@@ -20,6 +20,13 @@
     <div id="app">
       <canvas id="scene"></canvas>
 
+      <!-- Subtle cinematic vignette & breathing widescreen letterbox bars -->
+      <div class="cinema-vignette" aria-hidden="true"></div>
+      <div id="cinema-bars" class="cinema-bars" aria-hidden="true">
+        <div class="cinema-bar top"></div>
+        <div class="cinema-bar bottom"></div>
+      </div>
+
       <!-- Tap-to-begin screen (unlocks audio cleanly on mobile & desktop) -->
       <div id="intro-overlay" class="overlay visible">
         <div class="intro-card">

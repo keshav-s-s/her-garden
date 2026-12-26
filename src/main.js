@@ -11,6 +11,7 @@ const storyCaption = document.getElementById('story-caption');
 const revealFooter = document.getElementById('reveal-footer');
 const closingLine = document.getElementById('closing-line');
 const controls = document.getElementById('controls');
+const cinemaBars = document.getElementById('cinema-bars');
 const replayBtn = document.getElementById('replay-btn');
 const muteBtn = document.getElementById('mute-btn');
 const iconSoundOn = document.getElementById('icon-sound-on');
@@ -44,6 +45,7 @@ const garden = new HerGardenScene(canvas, CONFIG, {
   },
   onReveal: () => {
     revealFooter.classList.add('visible');
+    cinemaBars.classList.add('open');
   },
 });
 
@@ -57,6 +59,8 @@ garden.loadPhoto(defaultPhotoUrl).catch((err) => {
 async function beginExperience() {
   introOverlay.classList.remove('visible');
   revealFooter.classList.remove('visible');
+  cinemaBars.classList.remove('open');
+  cinemaBars.classList.add('active');
   controls.classList.add('visible');
   await audio.start();
   garden.start();
@@ -67,6 +71,8 @@ startBtn.addEventListener('click', beginExperience);
 replayBtn.addEventListener('click', () => {
   revealFooter.classList.remove('visible');
   storyCaption.classList.remove('visible');
+  cinemaBars.classList.remove('open');
+  cinemaBars.classList.add('active');
   activeCaptionText = '';
   audio.restart();
   garden.replay();
