@@ -6,6 +6,7 @@ import {
   createStarTexture,
 } from './textures.js';
 import { samplePortraitPetals } from './portraitSampler.js';
+import { createHeartGarden3D } from './flower3d.js';
 
 const GARDEN_PALETTE = [
   [1.0, 0.42, 0.68], // vibrant rose pink
@@ -140,6 +141,7 @@ export class HerGardenScene {
     this.orbitY = 0;
 
     this._initRenderer();
+    this._initLightsAndGarden3D();
     this._initEnvironment();
     this._initFireflies();
     this._initShootingStars();
@@ -183,6 +185,83 @@ export class HerGardenScene {
     this.butterflyWingTex = createButterflyWingTexture(maxAniso);
     this.starTex = createStarTexture();
     this.moonTex = createMoonTexture();
+  }
+
+  /**
+   * Real Three.js 3D CGI lighting + 1,800 sculpted 3D InstancedMesh flowers
+   * + velvety moonlit midnight meadow ground plane.
+   */
+  _initLightsAndGarden3D() {
+    // 1. Soft night-sky hemisphere fill (indigo sky above, warm rose ground bounce below)
+    const hemi = new THREE.HemisphereLight(0xb8c8ff, 0x3a142d, 1.15);
+    this.scene.add(hemi);
+
+    // 2. Main directional moonlight from upper-right (creates real 3D petal highlights & shadows!)
+    const moonLight = new THREE.DirectionalLight(0xfff4e6, 2.2);
+    moonLight.position.set(18, 26, -16);
+    this.scene.add(moonLight);
+
+    // 3. Soft warm rim light from front-left so foreground 3D flowers pop during the low swoop
+    const rimLight = new THREE.DirectionalLight(0xff9ad0, 1.15);
+    rimLight.position.set(-14, 10, 18);
+    this.scene.add(rimLight);
+
+    // 4. Warm golden heart-center glow
+    this.heartLight = new THREE.PointLight(0xffb8d8, 2.6, 28, 1.4);
+    this.heartLight.position.set(0, 3.2, 0);
+    this.scene.add(this.heartLight);
+
+    // 5. True 3D sculpted CGI InstancedMesh flowers in the heart garden
+    const count3D = this.isMobile ? 1050 : 1850;
+    this.garden3D = createHeartGarden3D(count3D, GARDEN_PALETTE);
+    this.scene.add(this.garden3D.mesh);
+
+    // 6. Subtle dark velvet ground disc under the heart garden
+    const groundGeo = new THREE.CircleGeometry(22, 48);
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: 0x090414,
+      roughness: 0.92,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.ground = new THREE.Mesh(groundGeo, groundMat);
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.position.y = -0.35;
+    this.scene.add(this.ground);
+  }
+
+  _updateGarden3D(t, wakeT, dissolveT) {
+    if (!this.garden3D) return;
+    const { mesh, meta, dummy } = this.garden3D;
+
+    const visible = dissolveT < 0.99;
+    mesh.visible = visible;
+    if (this.ground) {
+      this.ground.visible = visible;
+      this.ground.material.opacity = (1 - dissolveT) * 0.85;
+    }
+    if (!visible) return;
+
+    mesh.material.opacity = 1 - dissolveT;
+    this.heartLight.intensity = (1 - dissolveT) * (1.8 + wakeT * 1.2);
+
+    // Animate 3D flowers blooming open, swaying in the night breeze, and lifting slightly as they dissolve into petals
+    for (let i = 0; i < meta.length; i++) {
+      const m = meta[i];
+      const w = smootherstep(m.radial * 0.65, m.radial * 0.65 + 0.35, wakeT);
+      const swayX = Math.sin(t * 1.9 + m.x * 0.35 + m.seed * 6.0) * 0.08;
+      const swayZ = Math.cos(t * 1.6 + m.z * 0.35 + m.seed * 6.0) * 0.08;
+      const lift = dissolveT * (1.2 + m.seed * 2.8);
+
+      dummy.position.set(m.x, m.y + lift, m.z);
+      dummy.rotation.set(m.tiltX + swayX, m.rotY + dissolveT * 1.4, m.tiltZ + swayZ);
+      const s = m.baseScale * (0.25 + 0.75 * w) * (1 - dissolveT * 0.45);
+      dummy.scale.setScalar(Math.max(0.001, s));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   /**
@@ -651,37 +730,63 @@ export class HerGardenScene {
   _initButterflies() {
     const count = this.butterflyCount;
 
-    // UV-mapped 2-wing butterfly mesh sampling our 512x512 HD swallowtail wing texture
+    // True 3D horizontal flexible-wing butterfly mesh!
+    // Body lies along Z (head at +Z, tail at -Z); wings extend along X (left -X, right +X)
+    // Split into inner wing (x: 0 -> 0.24) and outer wingtip (x: 0.24 -> 0.48) so the wingtip
+    // flexes & trails naturally behind the wingbeat just like a real CGI butterfly!
+    // aSide: -1 left, +1 right, 0 thorax; aFlex: 0 hinge, 0.45 mid-wing, 1.0 wingtip
     const wingVerts = new Float32Array([
-      // Right wing
-      0.0,  0.34, 0.0,   0.46,  0.34, 0.0,   0.46, -0.34, 0.0,
-      0.0,  0.34, 0.0,   0.46, -0.34, 0.0,   0.0,  -0.34, 0.0,
-      // Left wing (mirrored across x = 0)
-      0.0,  0.34, 0.0,  -0.46, -0.34, 0.0,  -0.46,  0.34, 0.0,
-      0.0,  0.34, 0.0,   0.0,  -0.34, 0.0,  -0.46, -0.34, 0.0,
+      // Right inner wing (2 triangles)
+      0.00, 0.0,  0.34,   0.24, 0.02,  0.34,   0.24, 0.02, -0.34,
+      0.00, 0.0,  0.34,   0.24, 0.02, -0.34,   0.00, 0.0,  -0.34,
+      // Right outer wingtip (2 triangles)
+      0.24, 0.02,  0.34,  0.48, 0.0,   0.34,   0.48, 0.0,  -0.34,
+      0.24, 0.02,  0.34,  0.48, 0.0,  -0.34,   0.24, 0.02, -0.34,
+      // Left inner wing (mirrored across x = 0)
+      0.00, 0.0,  0.34,  -0.24, 0.02, -0.34,  -0.24, 0.02,  0.34,
+      0.00, 0.0,  0.34,   0.00, 0.0,  -0.34,  -0.24, 0.02, -0.34,
+      // Left outer wingtip (mirrored across x = 0)
+     -0.24, 0.02,  0.34, -0.48, 0.0,  -0.34,  -0.48, 0.0,   0.34,
+     -0.24, 0.02,  0.34, -0.24, 0.02, -0.34,  -0.48, 0.0,  -0.34,
     ]);
     const wingUvs = new Float32Array([
-      0.0, 1.0,   1.0, 1.0,   1.0, 0.0,
-      0.0, 1.0,   1.0, 0.0,   0.0, 0.0,
-      0.0, 1.0,   1.0, 0.0,   1.0, 1.0,
-      0.0, 1.0,   0.0, 0.0,   1.0, 0.0,
+      // Right inner
+      0.0, 1.0,   0.5, 1.0,   0.5, 0.0,
+      0.0, 1.0,   0.5, 0.0,   0.0, 0.0,
+      // Right outer
+      0.5, 1.0,   1.0, 1.0,   1.0, 0.0,
+      0.5, 1.0,   1.0, 0.0,   0.5, 0.0,
+      // Left inner
+      0.0, 1.0,   0.5, 0.0,   0.5, 1.0,
+      0.0, 1.0,   0.0, 0.0,   0.5, 0.0,
+      // Left outer
+      0.5, 1.0,   1.0, 0.0,   1.0, 1.0,
+      0.5, 1.0,   0.5, 0.0,   1.0, 0.0,
     ]);
     const wingSides = new Float32Array([
-      0,  1,  1,
-      0,  1,  0,
-      0, -1, -1,
-      0,  0, -1,
+      0,  1,  1,   0,  1,  0,
+      1,  1,  1,   1,  1,  1,
+      0, -1, -1,   0,  0, -1,
+     -1, -1, -1,  -1, -1, -1,
+    ]);
+    const wingFlex = new Float32Array([
+      0.0, 0.45, 0.45,   0.0, 0.45, 0.0,
+      0.45, 1.0, 1.0,    0.45, 1.0, 0.45,
+      0.0, 0.45, 0.45,   0.0, 0.0, 0.45,
+      0.45, 1.0, 1.0,    0.45, 0.45, 1.0,
     ]);
 
     const baseGeo = new THREE.BufferGeometry();
     baseGeo.setAttribute('position', new THREE.BufferAttribute(wingVerts, 3));
     baseGeo.setAttribute('uv', new THREE.BufferAttribute(wingUvs, 2));
     baseGeo.setAttribute('aSide', new THREE.BufferAttribute(wingSides, 1));
+    baseGeo.setAttribute('aFlex', new THREE.BufferAttribute(wingFlex, 1));
 
     const instGeo = new THREE.InstancedBufferGeometry();
     instGeo.attributes.position = baseGeo.attributes.position;
     instGeo.attributes.uv = baseGeo.attributes.uv;
     instGeo.attributes.aSide = baseGeo.attributes.aSide;
+    instGeo.attributes.aFlex = baseGeo.attributes.aFlex;
     instGeo.instanceCount = count;
 
     const aOrigin = new Float32Array(count * 3);
@@ -751,6 +856,7 @@ export class HerGardenScene {
       blending: THREE.NormalBlending,
       vertexShader: `
         attribute float aSide;
+        attribute float aFlex;
         attribute vec3 aOrigin;
         attribute vec3 aOrbit;
         attribute vec3 aColor;
@@ -765,33 +871,35 @@ export class HerGardenScene {
         varying vec3 vColor;
         varying float vGlow;
         varying vec2 vUv;
-        varying float vFlapLight;
+        varying float vSpec;
+        varying float vIridescence;
 
         vec3 computeCenter(float t) {
-          // Stage 1: Organic lazy figure-8 garden roaming
-          float roamAngle = t * (0.34 + aSeed * 0.36) + aSeed * 20.0;
+          // Stage 1: Organic 3D meandering flight over the heart garden
+          float a1 = t * (0.36 + aSeed * 0.32) + aSeed * 20.0;
           vec3 gardenPos = aOrigin + vec3(
-            cos(roamAngle) * (1.2 + uRoam * 2.5) + sin(roamAngle * 0.5) * 0.8,
-            uRoam * (1.4 + aSeed * 3.8) + sin(t * 1.45 + aSeed * 12.0) * 0.55,
-            sin(roamAngle) * (1.2 + uRoam * 2.5)
+            cos(a1) * (1.4 + uRoam * 2.8) + sin(a1 * 0.53 + aSeed * 7.0) * 1.1,
+            uRoam * (1.2 + aSeed * 3.8) + sin(t * 1.3 + aSeed * 12.0) * 0.65,
+            sin(a1 * 0.85) * (1.4 + uRoam * 2.8)
           );
 
-          // Stage 2: Rising romantic wind current / soft helical lift
-          float vAngle = t * (0.72 + aSeed * 0.55) + aSeed * 25.0 + uVortex * 3.8;
-          float vRad = mix(length(gardenPos.xz), 3.4 + aSeed * 7.4, uVortex);
+          // Stage 2: Rising helical wind current with individual 3D drift
+          float vAngle = t * (0.68 + aSeed * 0.48) + aSeed * 25.0 + uVortex * 3.4;
+          float vRad = mix(length(gardenPos.xz), 3.6 + aSeed * 7.6, uVortex);
           vec3 vortexPos = vec3(
             cos(vAngle) * vRad,
             mix(gardenPos.y, 6.2 + aSeed * 13.5, uVortex),
             sin(vAngle) * vRad
           );
 
-          // Stage 3: Dreamy figure-8 gliding halo framing her portrait
-          float orbAngle = aOrbit.z + t * (0.085 + aSeed * 0.09);
-          float wobbleR = aOrbit.x + sin(t * 0.55 + aSeed * 19.0) * 0.65;
+          // Stage 3: True 3D organic drifting loops around her portrait (never a flat 2D wheel!)
+          float phase = aOrbit.z + t * (0.14 + aSeed * 0.14) * (aSeed > 0.5 ? 1.0 : -1.0);
+          float rWobble = aOrbit.x + sin(t * 0.62 + aSeed * 19.0) * 1.1;
+          float zDepth = cos(phase * 1.35 + aSeed * 11.0) * 3.4 + sin(t * 0.45 + aSeed * 23.0) * 1.8 - 0.6;
           vec3 framePos = vec3(
-            cos(orbAngle) * wobbleR * 0.94,
-            11.8 + sin(orbAngle) * wobbleR * 0.86 + sin(t * 0.9 + aSeed * 14.0) * 0.35,
-            sin(t * 0.65 + aSeed * 18.0) * 2.4 - 0.8
+            cos(phase) * rWobble * 0.96,
+            11.6 + sin(phase) * rWobble * 0.84 + cos(phase * 2.0 + aSeed * 9.0) * 0.75,
+            zDepth
           );
 
           vec3 c = mix(gardenPos, vortexPos, uVortex);
@@ -802,53 +910,66 @@ export class HerGardenScene {
           vColor = aColor;
           vUv = uv;
 
-          // Realistic butterfly flutter-and-glide rhythm (alternates active wingbeats & brief glides!)
-          float glideCycle = sin(uTime * (0.85 + aSeed * 0.65) + aSeed * 17.0);
-          float flapAmp = mix(0.24, 1.12, smoothstep(-0.25, 0.45, glideCycle));
-          float flapSpeed = 7.2 + aSeed * 5.2;
-          float flapWave = sin(uTime * flapSpeed + aSeed * 35.0);
-          float flap = 0.16 + flapWave * flapAmp;
-          vFlapLight = 0.86 + 0.22 * abs(flapWave);
+          // Realistic butterfly flutter-and-glide rhythm (3-4 graceful beats, then brief V-glide)
+          float glideEnv = smoothstep(-0.35, 0.35, sin(uTime * (0.95 + aSeed * 0.55) + aSeed * 17.0));
+          float flapSpeed = 7.5 + aSeed * 4.5;
+          float phase = uTime * flapSpeed + aSeed * 35.0;
+          // Wingtip lags slightly behind wing root (aFlex * 0.48 rad) for real flexible CGI wings!
+          float beat = sin(phase - aFlex * 0.48);
+          float flapAmp = mix(0.22, 1.05, glideEnv);
+          float flapAngle = 0.24 + beat * flapAmp;
 
+          // Flap UP & DOWN around the forward Z body axis (rotates X into Y!)
           vec3 localPos = position * aScale;
-          float s = sin(flap * aSide);
-          float c = cos(flap * aSide);
+          float ca = cos(flapAngle * aSide);
+          float sa = sin(flapAngle * aSide);
           vec3 wingPos = vec3(
-            localPos.x * c - localPos.z * s,
-            localPos.y,
-            localPos.x * s + localPos.z * c
+            localPos.x * ca - localPos.y * sa,
+            localPos.x * sa + localPos.y * ca,
+            localPos.z
           );
 
-          // Compute real flight tangent so each butterfly flies head-first & banks into turns
-          vec3 worldCenter = computeCenter(uTime);
-          vec3 nextCenter = computeCenter(uTime + 0.06);
-          vec3 vel = normalize(nextCenter - worldCenter + vec3(0.0001, 0.0, 0.0001));
+          // Local wing surface normal (tilts dynamically as wing flaps up & down!)
+          vec3 localNormal = normalize(vec3(-sa * aSide, ca, 0.12));
 
-          // Natural lift bobbing on each wing downstroke
-          worldCenter.y += -flapWave * flapAmp * 0.09 * aScale;
+          // True 3D orthonormal flight basis (forward, right, up) with banking into turns
+          vec3 p0 = computeCenter(uTime);
+          vec3 p1 = computeCenter(uTime + 0.08);
+          vec3 p2 = computeCenter(uTime + 0.16);
 
-          float yaw = atan(vel.x, vel.z);
-          float pitch = clamp(-vel.y * 0.55, -0.45, 0.45);
+          vec3 fwd = normalize(p1 - p0 + vec3(0.0001, 0.0, 0.0001));
+          vec3 accel = (p2 - 2.0 * p1 + p0);
+          vec3 worldUp = vec3(0.0, 1.0, 0.0);
+          vec3 right = normalize(cross(worldUp, fwd) + vec3(0.0001, 0.0, 0.0));
+          vec3 up = cross(fwd, right);
 
-          // Pitch around X, then yaw around Y
-          float cp = cos(pitch);
-          float sp = sin(pitch);
-          vec3 pitched = vec3(
-            wingPos.x,
-            wingPos.y * cp - wingPos.z * sp,
-            wingPos.y * sp + wingPos.z * cp
+          // Natural bank roll into horizontal turns
+          float bank = clamp(dot(accel, right) * 32.0, -0.55, 0.55);
+          float cb = cos(bank);
+          float sb = sin(bank);
+          vec3 bankedRight = right * cb + up * sb;
+          vec3 bankedUp = -right * sb + up * cb;
+
+          // Subtle aerodynamic lift on every wing downstroke
+          p0 += bankedUp * (-sin(phase) * flapAmp * 0.11 * aScale);
+
+          vec3 worldOffset = bankedRight * wingPos.x + bankedUp * wingPos.y + fwd * wingPos.z;
+          vec3 worldPos = p0 + worldOffset;
+          vec3 worldNormal = normalize(
+            bankedRight * localNormal.x + bankedUp * localNormal.y + fwd * localNormal.z
           );
 
-          float cy = cos(yaw);
-          float sy = sin(yaw);
-          vec3 rotWing = vec3(
-            pitched.x * cy + pitched.z * sy,
-            pitched.y,
-            -pitched.x * sy + pitched.z * cy
-          );
+          // 3D CGI moonlight & iridescent view-angle Fresnel specular shimmer
+          vec3 lightDir = normalize(vec3(0.45, 0.72, 0.52));
+          vec3 viewDir = normalize(cameraPosition - worldPos);
+          vec3 halfVec = normalize(lightDir + viewDir);
+          float ndl = abs(dot(worldNormal, lightDir));
+          float ndv = abs(dot(worldNormal, viewDir));
+          vSpec = pow(max(0.0, abs(dot(worldNormal, halfVec))), 16.0) * 0.58;
+          vIridescence = pow(1.0 - ndv, 2.2);
+          vGlow = 0.62 + 0.38 * ndl;
 
-          vGlow = 0.74 + 0.26 * sin(uTime * 2.4 + aSeed * 30.0);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(worldCenter + rotWing, 1.0);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
         }
       `,
       fragmentShader: `
@@ -857,15 +978,19 @@ export class HerGardenScene {
         varying vec3 vColor;
         varying float vGlow;
         varying vec2 vUv;
-        varying float vFlapLight;
+        varying float vSpec;
+        varying float vIridescence;
 
         void main() {
           vec4 tex = texture2D(uWingTex, vUv);
-          float alpha = tex.a * uOpacity * 0.94;
+          float alpha = tex.a * uOpacity * 0.95;
           if (alpha < 0.05) discard;
 
-          vec3 tinted = mix(tex.rgb * vColor * 0.98, tex.rgb, smoothstep(0.93, 1.0, tex.r) * 0.55);
-          vec3 col = tinted * vFlapLight * (0.86 + vGlow * 0.16);
+          // Preserve dark velvety veins & bright pearl spots while adding iridescent CGI moonlight sheen
+          float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 iridShift = mix(vColor, vec3(0.75, 0.95, 1.0), vIridescence * 0.45);
+          vec3 baseCol = mix(tex.rgb * iridShift, tex.rgb * 1.08, smoothstep(0.92, 1.0, lum) * 0.58);
+          vec3 col = baseCol * (0.72 + vGlow * 0.34) + vec3(1.0, 0.96, 1.0) * vSpec * smoothstep(0.25, 0.8, lum);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -1019,7 +1144,10 @@ export class HerGardenScene {
           float beatGlow = 1.0 + uBeat * 0.18 * breeze * (1.0 - m * 0.75) + shockRing * 0.45;
           vGlow = mix(flicker * beatGlow * (0.28 + 0.72 * wakeWave), 0.94 + 0.09 * flicker, m);
 
-          float size = mix(aGardenSize * (0.35 + 0.65 * wakeWave), aPortraitSize, m);
+          // Keep particle flowers subtle beneath the 3D sculpted CGI blossoms until takeoff,
+          // then bloom into full lush swirling petals for the portrait reveal!
+          float groundFactor = mix(0.42, 1.0, smoothstep(0.0, 0.25, m + shockRing));
+          float size = mix(aGardenSize * (0.35 + 0.65 * wakeWave) * groundFactor, aPortraitSize, m);
           vec4 mv = modelViewMatrix * vec4(pos, 1.0);
           gl_Position = projectionMatrix * mv;
 
@@ -1050,8 +1178,28 @@ export class HerGardenScene {
           vec4 tex = texture2D(uAtlas, uv);
           if (tex.a < 0.06) discard;
 
-          vec3 col = vColor * tex.rgb * vGlow;
-          col += vColor * (1.0 - vMorph) * 0.12 * tex.a;
+          // Sculptural 3D CGI flower shading:
+          // Treat each blossom as a softly cupped 3D dome lit from upper-right moonlight
+          vec2 d = (gl_PointCoord - 0.5) * 2.0;
+          float r2 = dot(d, d);
+          float nz = sqrt(max(0.05, 1.0 - min(0.95, r2)));
+          vec3 N = normalize(vec3(d.x * 0.85, -d.y * 0.85, nz));
+
+          // Moonlight key from upper-right + soft warm fill from below
+          vec3 keyDir = normalize(vec3(0.55, 0.65, 0.52));
+          float diffuse = max(0.0, dot(N, keyDir));
+          // Velvety rim / subsurface translucency along thin outer petal edges
+          float rim = pow(1.0 - nz, 2.2);
+          float spec = pow(max(0.0, dot(N, normalize(keyDir + vec3(0.0, 0.0, 1.0)))), 18.0);
+
+          // Stronger 3D sculptural contrast in garden & outer wreath, gentler on portrait face so skin tones stay faithful
+          float cgiStrength = mix(1.0, 0.35, vMorph);
+          float shade = mix(1.0, 0.56 + 0.58 * diffuse, cgiStrength);
+
+          vec3 col = vColor * tex.rgb * vGlow * shade;
+          // Warm translucent rim glow + silky dew specular highlight
+          col += vColor * rim * 0.36 * cgiStrength;
+          col += vec3(1.0, 0.96, 0.98) * spec * 0.28 * cgiStrength * tex.r;
 
           float alpha = tex.a * mix(0.96, 0.93, vMorph);
           gl_FragColor = vec4(col, alpha);
@@ -1130,15 +1278,17 @@ export class HerGardenScene {
   }
 
   _updateTimeline(t, dt, beat) {
-    // Speed-ramped cinematic pacing:
-    // Tender opening -> exhilarating swooping dive -> dreamy slow-motion lift & portrait crystallization
-    const uLinear = clamp((t - 1.2) / 14.2, 0, 1);
-    const camSplineU = smootherstep(0, 1, Math.pow(uLinear, 0.92));
+    // Brisk, rhythmic, silky ~11.5s cinematic pacing (no sluggish dragging!)
+    const uLinear = clamp((t - 0.6) / 10.6, 0, 1);
+    const camSplineU = smootherstep(0, 1, Math.pow(uLinear, 0.94));
 
-    const wakeT = smootherstep(0.0, 2.9, t);
-    const shockT = clamp((t - 7.5) / 2.6, 0, 1);
-    const morphT = smootherstep(8.4, 15.8, t);
-    const vortexPeak = Math.sin(clamp((t - 8.2) / 7.2, 0, 1) * Math.PI);
+    const wakeT = smootherstep(0.0, 2.0, t);
+    const shockT = clamp((t - 5.2) / 1.9, 0, 1);
+    const dissolve3D = smootherstep(5.4, 7.6, t);
+    const morphT = smootherstep(5.6, 11.4, t);
+    const vortexPeak = Math.sin(clamp((t - 5.4) / 5.6, 0, 1) * Math.PI);
+
+    this._updateGarden3D(t, wakeT, dissolve3D);
 
     if (this.flowerUniforms) {
       this.flowerUniforms.uTime.value = t;
@@ -1150,51 +1300,51 @@ export class HerGardenScene {
     }
 
     this.starUniforms.uTime.value = t;
-    this.starUniforms.uOpacity.value = lerp(0.26, 0.96, smootherstep(3.5, 9.2, t));
+    this.starUniforms.uOpacity.value = lerp(0.28, 0.96, smootherstep(2.2, 6.2, t));
 
     this.fireflyUniforms.uTime.value = t;
     this._updateShootingStars(t);
     this.bokehUniforms.uTime.value = t;
-    this.bokehUniforms.uOpacity.value = smootherstep(10.5, 15.2, t);
+    this.bokehUniforms.uOpacity.value = smootherstep(7.4, 11.2, t);
 
-    this.moon.material.opacity = smootherstep(4.4, 9.4, t) * 0.92;
-    this.portraitAura.material.opacity = smootherstep(12.0, 16.0, t) * 0.88;
+    this.moon.material.opacity = smootherstep(2.8, 6.4, t) * 0.92;
+    this.portraitAura.material.opacity = smootherstep(8.6, 11.6, t) * 0.88;
 
     this.butterflyUniforms.uTime.value = t;
-    this.butterflyUniforms.uOpacity.value = smootherstep(3.8, 6.4, t);
-    this.butterflyUniforms.uRoam.value = smootherstep(4.4, 8.2, t);
+    this.butterflyUniforms.uOpacity.value = smootherstep(2.4, 4.4, t);
+    this.butterflyUniforms.uRoam.value = smootherstep(2.8, 5.6, t);
     this.butterflyUniforms.uVortex.value =
-      smootherstep(7.9, 11.8, t) * (1 - smootherstep(12.8, 15.8, t));
-    this.butterflyUniforms.uFrame.value = smootherstep(11.4, 16.0, t);
+      smootherstep(5.2, 8.2, t) * (1 - smootherstep(9.0, 11.4, t));
+    this.butterflyUniforms.uFrame.value = smootherstep(8.0, 11.6, t);
 
     // Sample unified cinematic Catmull-Rom camera spline
     this.camPosCurve.getPointAt(camSplineU, this.camPosTarget);
     this.camLookCurve.getPointAt(camSplineU, this.camLookTarget);
 
     // Dynamic Cinema Lens FOV:
-    // Wide 52° -> exhilarating 58° during low floral swoop -> intimate 40° telephoto portrait compression!
-    const swoopFov = 52 + 6.5 * Math.sin(clamp((t - 2.6) / 6.2, 0, 1) * Math.PI);
-    const targetFov = lerp(swoopFov, 40.5, smootherstep(8.2, 15.2, t));
-    this.currentFov = lerp(this.currentFov, targetFov, 1 - Math.exp(-dt * 3.2));
+    // Wide 52° -> exhilarating 58° during low 3D floral swoop -> intimate 40° telephoto portrait compression!
+    const swoopFov = 52 + 6.5 * Math.sin(clamp((t - 1.6) / 4.4, 0, 1) * Math.PI);
+    const targetFov = lerp(swoopFov, 40.5, smootherstep(5.8, 11.2, t));
+    this.currentFov = lerp(this.currentFov, targetFov, 1 - Math.exp(-dt * 4.2));
     if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
     // Subtle Hollywood drone/Steadicam banking roll during the helical swoop
-    const bankArc = Math.sin(clamp((t - 2.2) / 9.2, 0, 1) * Math.PI);
-    const targetRoll = bankArc * Math.sin((t - 2.2) * 0.65) * 0.11;
-    this.currentRoll = lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 3.0));
+    const bankArc = Math.sin(clamp((t - 1.4) / 6.8, 0, 1) * Math.PI);
+    const targetRoll = bankArc * Math.sin((t - 1.4) * 0.85) * 0.11;
+    this.currentRoll = lerp(this.currentRoll, targetRoll, 1 - Math.exp(-dt * 3.8));
 
     // Blend in silky living breath & interactive drag parallax once arrived at portrait
-    const arriveBlend = smootherstep(13.6, 16.2, t);
-    const orbitDamp = 1 - Math.exp(-dt * 4.2);
+    const arriveBlend = smootherstep(9.8, 11.8, t);
+    const orbitDamp = 1 - Math.exp(-dt * 4.8);
     this.orbitX = lerp(this.orbitX, this.targetOrbitX, orbitDamp);
     this.orbitY = lerp(this.orbitY, this.targetOrbitY, orbitDamp);
 
     if (arriveBlend > 0.001) {
-      const breatheX = Math.sin(t * 0.32) * 0.55;
-      const breatheY = Math.cos(t * 0.26) * 0.3;
+      const breatheX = Math.sin(t * 0.36) * 0.55;
+      const breatheY = Math.cos(t * 0.28) * 0.3;
       const finalPos = new THREE.Vector3(
         Math.sin(this.orbitX) * this.portraitDist + breatheX,
         11.4 + this.orbitY * 6.0 + breatheY,
@@ -1204,8 +1354,8 @@ export class HerGardenScene {
       this.camLookTarget.lerp(new THREE.Vector3(0, 11.4, 0), arriveBlend);
     }
 
-    // Critically-damped exponential camera inertia for buttery-smooth cinema glide
-    const camDamp = 1 - Math.exp(-dt * 5.2);
+    // Crisp, buttery-smooth exponential camera damping
+    const camDamp = 1 - Math.exp(-dt * 7.5);
     this.camPosCurrent.lerp(this.camPosTarget, camDamp);
     this.camLookCurrent.lerp(this.camLookTarget, camDamp);
 
@@ -1216,7 +1366,7 @@ export class HerGardenScene {
     if (this.callbacks.onProgress) {
       this.callbacks.onProgress(t);
     }
-    if (!this.revealShown && t >= 15.4) {
+    if (!this.revealShown && t >= 11.3) {
       this.revealShown = true;
       if (this.callbacks.onReveal) this.callbacks.onReveal();
     }
@@ -1235,6 +1385,7 @@ export class HerGardenScene {
       this._updateTimeline(this.elapsed, dt, beat);
     } else {
       const idleT = now * 0.001;
+      this._updateGarden3D(idleT, 1.0, 0.0);
       if (this.flowerUniforms) {
         this.flowerUniforms.uTime.value = idleT;
         this.flowerUniforms.uMorph.value = 0;

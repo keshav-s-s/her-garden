@@ -21,9 +21,9 @@ export const CONFIG = {
 
   // Poetic lines shown softly during the journey (set to '' to hide any line)
   storyLines: [
-    { start: 0.7, end: 3.9, text: 'A garden planted just for you...' },
-    { start: 4.8, end: 8.4, text: 'Every petal glowing under the moonlight' },
-    { start: 9.4, end: 13.0, text: 'And when the butterflies take flight...' },
+    { start: 0.4, end: 2.6, text: 'A garden planted just for you...' },
+    { start: 3.1, end: 5.7, text: 'Every petal glowing under the moonlight' },
+    { start: 6.2, end: 8.8, text: 'And when the butterflies take flight...' },
   ],
 
   // Final message shown gently beneath her floral portrait
