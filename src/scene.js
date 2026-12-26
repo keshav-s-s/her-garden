@@ -29,9 +29,10 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function smoothstep(edge0, edge1, x) {
+// Quintic C2-continuous smootherstep (zero acceleration jerks at start/end!)
+function smootherstep(edge0, edge1, x) {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
+  return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
 function lerp(a, b, t) {
@@ -85,7 +86,6 @@ function generateHeartGarden(count) {
     positions[i * 3 + 2] = z;
 
     if (isBorder) {
-      // Crisp luminous white-blush blossom outline
       colors[i * 3] = 1.0;
       colors[i * 3 + 1] = 0.94 + rand() * 0.06;
       colors[i * 3 + 2] = 0.97 + rand() * 0.03;
@@ -111,7 +111,9 @@ export class HerGardenScene {
     this.config = config;
     this.callbacks = callbacks;
 
-    this.isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    this.isMobile =
+      window.innerWidth < 768 ||
+      /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
     this.petalCount = this.isMobile ? config.mobilePetals : config.desktopPetals;
     this.butterflyCount = this.isMobile
       ? config.mobileButterflies
@@ -121,6 +123,12 @@ export class HerGardenScene {
     this.elapsed = 0;
     this.lastTime = 0;
     this.revealShown = false;
+
+    // Smooth critically-damped camera state (eliminates any frame jitter or sudden kinks)
+    this.camPosCurrent = new THREE.Vector3(0, 27.5, 6.8);
+    this.camLookCurrent = new THREE.Vector3(0, 0, 0);
+    this.camPosTarget = new THREE.Vector3(0, 27.5, 6.8);
+    this.camLookTarget = new THREE.Vector3(0, 0, 0);
 
     // Interactive parallax / gentle orbit state
     this.pointerDown = false;
@@ -133,10 +141,11 @@ export class HerGardenScene {
 
     this._initRenderer();
     this._initEnvironment();
+    this._initFireflies();
     this._initButterflies();
+    this._buildCameraPaths();
     this._bindEvents();
 
-    // Start render loop (shows gentle idle heart garden behind the intro overlay)
     this.lastTime = performance.now();
     this._animate = this._animate.bind(this);
     this.rafId = requestAnimationFrame(this._animate);
@@ -149,24 +158,75 @@ export class HerGardenScene {
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.isMobile ? 2.25 : 2.5);
+    this.pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      this.isMobile ? 2.25 : 2.5
+    );
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setClearColor(0x04020a, 1);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x05020d, 0.011);
+    this.scene.fog = new THREE.FogExp2(0x05020d, 0.0105);
 
     const aspect = window.innerWidth / window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.1, 220);
-    this.camera.position.set(0, 27, 7);
-    this.camera.lookAt(0, 0, 0);
+    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.1, 240);
+    this.camera.position.copy(this.camPosCurrent);
+    this.camera.lookAt(this.camLookCurrent);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.flowerAtlas = createFlowerAtlasTexture(maxAniso);
     this.butterflyWingTex = createButterflyWingTexture(maxAniso);
     this.starTex = createStarTexture();
     this.moonTex = createMoonTexture();
+  }
+
+  /**
+   * Builds a single unified C2-smooth cinematic Catmull-Rom camera spline
+   * tailored to the current viewport aspect ratio (phone or desktop).
+   */
+  _buildCameraPaths() {
+    const aspect = window.innerWidth / window.innerHeight;
+    const isNarrow = aspect < 0.85;
+    const heartH = isNarrow ? 36 / Math.max(0.55, aspect * 1.25) : 27.5;
+    const portraitDist = isNarrow ? 22.0 / Math.max(0.52, aspect * 1.22) : 23.8;
+    this.portraitDist = portraitDist;
+    this.heartHeight = heartH;
+
+    // Unified sweeping camera position spline:
+    // High overhead heart -> graceful helical descent -> low skim over moonlit petals -> tender rise to her portrait
+    this.camPosCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0.0, heartH, 6.8),
+        new THREE.Vector3(9.5, heartH * 0.72, 4.2),
+        new THREE.Vector3(10.8, 10.5, -6.5),
+        new THREE.Vector3(1.5, 3.2, -10.8),
+        new THREE.Vector3(-8.8, 1.85, -3.5),
+        new THREE.Vector3(-7.6, 3.4, 7.8),
+        new THREE.Vector3(-2.6, 8.2, portraitDist * 0.78),
+        new THREE.Vector3(0.0, 11.4, portraitDist),
+      ],
+      false,
+      'centripetal',
+      0.5
+    );
+
+    // Matching smooth look-at target spline
+    this.camLookCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0, 0.0, 0.4),
+        new THREE.Vector3(0, 0.2, 0.2),
+        new THREE.Vector3(0, 0.6, -0.4),
+        new THREE.Vector3(0, 1.5, -1.2),
+        new THREE.Vector3(0, 2.8, -1.8),
+        new THREE.Vector3(0, 6.2, -1.0),
+        new THREE.Vector3(0, 10.4, -0.2),
+        new THREE.Vector3(0, 11.4, 0.0),
+      ],
+      false,
+      'centripetal',
+      0.5
+    );
   }
 
   _initEnvironment() {
@@ -219,7 +279,7 @@ export class HerGardenScene {
 
     this.starUniforms = {
       uTime: { value: 0 },
-      uOpacity: { value: 0.25 },
+      uOpacity: { value: 0.28 },
       uPixelRatio: { value: this.pixelRatio },
       uTex: { value: this.starTex },
     };
@@ -240,7 +300,7 @@ export class HerGardenScene {
 
         void main() {
           vColor = aColor;
-          vTwinkle = 0.55 + 0.45 * sin(uTime * (1.2 + aSeed * 3.2) + aSeed * 40.0);
+          vTwinkle = 0.52 + 0.48 * sin(uTime * (1.1 + aSeed * 2.8) + aSeed * 40.0);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
           gl_PointSize = aSize * uPixelRatio * (180.0 / max(1.0, -mv.z));
@@ -273,18 +333,18 @@ export class HerGardenScene {
       blending: THREE.AdditiveBlending,
     });
     this.moon = new THREE.Sprite(moonMat);
-    this.moon.position.set(23.5, 24.5, -42);
-    this.moon.scale.set(12.5, 12.5, 1);
+    this.moon.position.set(24.5, 25.0, -44);
+    this.moon.scale.set(13.0, 13.0, 1);
     this.scene.add(this.moon);
 
-    // 3. Soft purple-rose horizon nebula glow behind the portrait
+    // 3. Soft romantic rose-violet moonlight aura behind the portrait
     const glowCanvas = document.createElement('canvas');
     glowCanvas.width = 256;
     glowCanvas.height = 256;
     const gctx = glowCanvas.getContext('2d');
     const grad = gctx.createRadialGradient(128, 128, 8, 128, 128, 128);
-    grad.addColorStop(0, 'rgba(255, 120, 185, 0.24)');
-    grad.addColorStop(0.45, 'rgba(130, 68, 195, 0.12)');
+    grad.addColorStop(0, 'rgba(255, 130, 195, 0.20)');
+    grad.addColorStop(0.45, 'rgba(135, 72, 200, 0.11)');
     grad.addColorStop(1, 'rgba(20, 8, 45, 0)');
     gctx.fillStyle = grad;
     gctx.fillRect(0, 0, 256, 256);
@@ -299,18 +359,117 @@ export class HerGardenScene {
         blending: THREE.AdditiveBlending,
       })
     );
-    this.portraitAura.position.set(0, 12.0, -3.5);
-    this.portraitAura.scale.set(22, 24, 1);
+    this.portraitAura.position.set(0, 11.8, -3.8);
+    this.portraitAura.scale.set(24, 26, 1);
     this.scene.add(this.portraitAura);
+  }
+
+  /**
+   * Soft drifting golden fireflies & moonlight pollen motes for rich atmospheric depth.
+   */
+  _initFireflies() {
+    const count = this.isMobile ? 160 : 280;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const size = new Float32Array(count);
+    const seed = new Float32Array(count);
+
+    let s = 77311;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    for (let i = 0; i < count; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 2.0 + Math.pow(rand(), 0.65) * 15.5;
+      pos[i * 3] = Math.cos(a) * r;
+      pos[i * 3 + 1] = 0.6 + rand() * 21.0;
+      pos[i * 3 + 2] = Math.sin(a) * r * 0.85;
+
+      // Warm champagne gold & soft blush-rose fireflies
+      if (rand() < 0.72) {
+        col[i * 3] = 1.0;
+        col[i * 3 + 1] = 0.88 + rand() * 0.1;
+        col[i * 3 + 2] = 0.56 + rand() * 0.18;
+      } else {
+        col[i * 3] = 1.0;
+        col[i * 3 + 1] = 0.68 + rand() * 0.16;
+        col[i * 3 + 2] = 0.86 + rand() * 0.14;
+      }
+
+      size[i] = 1.2 + rand() * 2.8;
+      seed[i] = rand();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+
+    this.fireflyUniforms = {
+      uTime: { value: 0 },
+      uPixelRatio: { value: this.pixelRatio },
+      uTex: { value: this.starTex },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.fireflyUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aSeed;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          vColor = aColor;
+          vec3 p = position;
+          // Gentle lazy floating firefly drift
+          float t = uTime * (0.28 + aSeed * 0.25) + aSeed * 30.0;
+          p.x += sin(t) * 1.15 + cos(t * 0.63) * 0.55;
+          p.y += sin(t * 0.72 + 1.4) * 0.85 + mod(uTime * (0.18 + aSeed * 0.22) + aSeed * 22.0, 22.0) * 0.12 - 1.2;
+          p.z += cos(t * 0.85) * 1.15;
+
+          // Soft organic firefly pulse (fades gently in and out)
+          float pulse = pow(0.5 + 0.5 * sin(uTime * (1.2 + aSeed * 2.1) + aSeed * 45.0), 1.8);
+          vAlpha = 0.16 + 0.68 * pulse;
+
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / max(2.0, -mv.z)), 1.5, 28.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          vec4 tex = texture2D(uTex, gl_PointCoord);
+          float alpha = tex.a * vAlpha;
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(vColor * tex.rgb, alpha);
+        }
+      `,
+    });
+
+    this.fireflies = new THREE.Points(geo, mat);
+    this.scene.add(this.fireflies);
   }
 
   _initButterflies() {
     const count = this.butterflyCount;
 
-    // UV-mapped 2-wing butterfly mesh (left & right hinged quads sampling our 512x512 HD wing texture)
-    // aSide: -1 for left wing, +1 for right wing, 0 along the center thorax hinge
+    // UV-mapped 2-wing butterfly mesh sampling our 512x512 HD swallowtail wing texture
     const wingVerts = new Float32Array([
-      // Right wing (2 triangles)
+      // Right wing
       0.0,  0.34, 0.0,   0.46,  0.34, 0.0,   0.46, -0.34, 0.0,
       0.0,  0.34, 0.0,   0.46, -0.34, 0.0,   0.0,  -0.34, 0.0,
       // Left wing (mirrored across x = 0)
@@ -318,10 +477,8 @@ export class HerGardenScene {
       0.0,  0.34, 0.0,   0.0,  -0.34, 0.0,  -0.46, -0.34, 0.0,
     ]);
     const wingUvs = new Float32Array([
-      // Right wing UVs (u=0 at body hinge -> u=1 at wingtip)
       0.0, 1.0,   1.0, 1.0,   1.0, 0.0,
       0.0, 1.0,   1.0, 0.0,   0.0, 0.0,
-      // Left wing UVs (mirrored seamlessly from the same wing texture)
       0.0, 1.0,   1.0, 0.0,   1.0, 1.0,
       0.0, 1.0,   0.0, 0.0,   1.0, 0.0,
     ]);
@@ -344,7 +501,7 @@ export class HerGardenScene {
     instGeo.instanceCount = count;
 
     const aOrigin = new Float32Array(count * 3);
-    const aOrbit = new Float32Array(count * 3); // radius, height, angle around portrait
+    const aOrbit = new Float32Array(count * 3);
     const aColor = new Float32Array(count * 3);
     const aSeed = new Float32Array(count);
     const aScale = new Float32Array(count);
@@ -356,7 +513,6 @@ export class HerGardenScene {
     };
 
     for (let i = 0; i < count; i++) {
-      // Spawn inside the heart garden
       const t = rand() * Math.PI * 2;
       const sinT = Math.sin(t);
       const hx = 16 * sinT * sinT * sinT;
@@ -368,14 +524,14 @@ export class HerGardenScene {
       const rad = Math.pow(rand(), 0.5) * 0.92;
 
       aOrigin[i * 3] = hx * 0.72 * rad;
-      aOrigin[i * 3 + 1] = 0.6 + rand() * 3.5;
+      aOrigin[i * 3 + 1] = 0.5 + rand() * 2.8;
       aOrigin[i * 3 + 2] = -hy * 0.72 * rad;
 
-      // Final portrait framing orbit (stays outside the face so it frames her!)
+      // Graceful outer halo around her portrait (keeps clear of her face & top edge)
       const frameAngle = rand() * Math.PI * 2;
-      const frameRad = 6.3 + Math.pow(rand(), 0.75) * 6.8;
+      const frameRad = 6.6 + Math.pow(rand(), 0.78) * 6.0;
       aOrbit[i * 3] = frameRad;
-      aOrbit[i * 3 + 1] = 12.0 + Math.sin(frameAngle) * (frameRad * 0.92);
+      aOrbit[i * 3 + 1] = 11.8 + Math.sin(frameAngle) * (frameRad * 0.88);
       aOrbit[i * 3 + 2] = frameAngle;
 
       const pal = BUTTERFLY_PALETTE[Math.floor(rand() * BUTTERFLY_PALETTE.length)];
@@ -384,9 +540,8 @@ export class HerGardenScene {
       aColor[i * 3 + 2] = pal[2];
 
       aSeed[i] = rand();
-      // ~18% hero large butterflies so intricate wing veins & pearl spots are unmistakably visible!
       const isHero = i < Math.floor(count * 0.18);
-      aScale[i] = isHero ? 1.75 + rand() * 1.05 : 0.82 + rand() * 0.72;
+      aScale[i] = isHero ? 1.68 + rand() * 0.95 : 0.78 + rand() * 0.68;
     }
 
     instGeo.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(aOrigin, 3));
@@ -428,15 +583,48 @@ export class HerGardenScene {
         varying vec2 vUv;
         varying float vFlapLight;
 
+        vec3 computeCenter(float t) {
+          // Stage 1: Organic lazy figure-8 garden roaming
+          float roamAngle = t * (0.34 + aSeed * 0.36) + aSeed * 20.0;
+          vec3 gardenPos = aOrigin + vec3(
+            cos(roamAngle) * (1.2 + uRoam * 2.5) + sin(roamAngle * 0.5) * 0.8,
+            uRoam * (1.4 + aSeed * 3.8) + sin(t * 1.45 + aSeed * 12.0) * 0.55,
+            sin(roamAngle) * (1.2 + uRoam * 2.5)
+          );
+
+          // Stage 2: Rising romantic wind current / soft helical lift
+          float vAngle = t * (0.72 + aSeed * 0.55) + aSeed * 25.0 + uVortex * 3.8;
+          float vRad = mix(length(gardenPos.xz), 3.4 + aSeed * 7.4, uVortex);
+          vec3 vortexPos = vec3(
+            cos(vAngle) * vRad,
+            mix(gardenPos.y, 6.2 + aSeed * 13.5, uVortex),
+            sin(vAngle) * vRad
+          );
+
+          // Stage 3: Dreamy figure-8 gliding halo framing her portrait
+          float orbAngle = aOrbit.z + t * (0.085 + aSeed * 0.09);
+          float wobbleR = aOrbit.x + sin(t * 0.55 + aSeed * 19.0) * 0.65;
+          vec3 framePos = vec3(
+            cos(orbAngle) * wobbleR * 0.94,
+            11.8 + sin(orbAngle) * wobbleR * 0.86 + sin(t * 0.9 + aSeed * 14.0) * 0.35,
+            sin(t * 0.65 + aSeed * 18.0) * 2.4 - 0.8
+          );
+
+          vec3 c = mix(gardenPos, vortexPos, uVortex);
+          return mix(c, framePos, uFrame);
+        }
+
         void main() {
           vColor = aColor;
           vUv = uv;
 
-          // Wing flapping around body axis
-          float flapSpeed = 8.5 + aSeed * 6.5;
+          // Realistic butterfly flutter-and-glide rhythm (alternates active wingbeats & brief glides!)
+          float glideCycle = sin(uTime * (0.85 + aSeed * 0.65) + aSeed * 17.0);
+          float flapAmp = mix(0.24, 1.12, smoothstep(-0.25, 0.45, glideCycle));
+          float flapSpeed = 7.2 + aSeed * 5.2;
           float flapWave = sin(uTime * flapSpeed + aSeed * 35.0);
-          float flap = flapWave * 1.12;
-          vFlapLight = 0.86 + 0.24 * abs(flapWave);
+          float flap = 0.16 + flapWave * flapAmp;
+          vFlapLight = 0.86 + 0.22 * abs(flapWave);
 
           vec3 localPos = position * aScale;
           float s = sin(flap * aSide);
@@ -447,45 +635,35 @@ export class HerGardenScene {
             localPos.x * s + localPos.z * c
           );
 
-          // Stage 1: Roaming softly over the heart garden
-          float roamAngle = uTime * (0.4 + aSeed * 0.55) + aSeed * 20.0;
-          vec3 gardenPos = aOrigin + vec3(
-            cos(roamAngle) * (1.2 + uRoam * 2.4),
-            uRoam * (1.5 + aSeed * 4.2) + sin(uTime * 1.6 + aSeed * 12.0) * 0.7,
-            sin(roamAngle) * (1.2 + uRoam * 2.4)
+          // Compute real flight tangent so each butterfly flies head-first & banks into turns
+          vec3 worldCenter = computeCenter(uTime);
+          vec3 nextCenter = computeCenter(uTime + 0.06);
+          vec3 vel = normalize(nextCenter - worldCenter + vec3(0.0001, 0.0, 0.0001));
+
+          // Natural lift bobbing on each wing downstroke
+          worldCenter.y += -flapWave * flapAmp * 0.09 * aScale;
+
+          float yaw = atan(vel.x, vel.z);
+          float pitch = clamp(-vel.y * 0.55, -0.45, 0.45);
+
+          // Pitch around X, then yaw around Y
+          float cp = cos(pitch);
+          float sp = sin(pitch);
+          vec3 pitched = vec3(
+            wingPos.x,
+            wingPos.y * cp - wingPos.z * sp,
+            wingPos.y * sp + wingPos.z * cp
           );
 
-          // Stage 2: Swirling upward vortex lift
-          float vAngle = uTime * (1.1 + aSeed * 0.8) + aSeed * 25.0 + uVortex * 4.5;
-          float vRad = mix(length(gardenPos.xz), 3.0 + aSeed * 7.5, uVortex);
-          vec3 vortexPos = vec3(
-            cos(vAngle) * vRad,
-            mix(gardenPos.y, 6.0 + aSeed * 15.0, uVortex),
-            sin(vAngle) * vRad
-          );
-
-          // Stage 3: Graceful glowing halo orbiting around her portrait
-          float orbAngle = aOrbit.z + uTime * (0.12 + aSeed * 0.14);
-          vec3 framePos = vec3(
-            cos(orbAngle) * aOrbit.x * 0.92,
-            12.0 + sin(orbAngle) * aOrbit.x * 0.98,
-            sin(uTime * 0.8 + aSeed * 18.0) * 2.6 - 0.8
-          );
-
-          vec3 worldCenter = mix(gardenPos, vortexPos, uVortex);
-          worldCenter = mix(worldCenter, framePos, uFrame);
-
-          // Subtle heading rotation
-          float yaw = orbAngle + 1.57;
           float cy = cos(yaw);
           float sy = sin(yaw);
           vec3 rotWing = vec3(
-            wingPos.x * cy - wingPos.z * sy,
-            wingPos.y,
-            wingPos.x * sy + wingPos.z * cy
+            pitched.x * cy + pitched.z * sy,
+            pitched.y,
+            -pitched.x * sy + pitched.z * cy
           );
 
-          vGlow = 0.72 + 0.28 * sin(uTime * 3.0 + aSeed * 30.0);
+          vGlow = 0.74 + 0.26 * sin(uTime * 2.4 + aSeed * 30.0);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(worldCenter + rotWing, 1.0);
         }
       `,
@@ -499,12 +677,11 @@ export class HerGardenScene {
 
         void main() {
           vec4 tex = texture2D(uWingTex, vUv);
-          float alpha = tex.a * uOpacity * 0.92;
+          float alpha = tex.a * uOpacity * 0.94;
           if (alpha < 0.05) discard;
 
-          // Rich jewel wing coloration preserving bold dark veins and crisp white pearl spots
           vec3 tinted = mix(tex.rgb * vColor * 0.98, tex.rgb, smoothstep(0.93, 1.0, tex.r) * 0.55);
-          vec3 col = tinted * vFlapLight * (0.85 + vGlow * 0.16);
+          vec3 col = tinted * vFlapLight * (0.86 + vGlow * 0.16);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -526,9 +703,9 @@ export class HerGardenScene {
         focusX: this.config.portraitFocusX,
         focusY: this.config.portraitFocusY,
         zoom: this.config.portraitZoom,
-        worldWidth: 11.4,
-        worldHeight: 13.6,
-        centerY: 12.0,
+        worldWidth: 11.2,
+        worldHeight: 13.4,
+        centerY: 11.8,
       }),
     ]);
 
@@ -585,51 +762,66 @@ export class HerGardenScene {
         varying float vMorph;
         varying float vRot;
 
-        void main() {
-          // Staggered wave morph from ground heart to portrait
-          float stagger = aSeed * 0.34;
-          float m = clamp((uMorph - stagger) / (1.0 - 0.34), 0.0, 1.0);
-          m = m * m * (3.0 - 2.0 * m);
-          vMorph = m;
-          vRot = aSeed * 6.2831853 + sin(uTime * 0.65 + aSeed * 14.0) * 0.18;
+        // C2 quintic ease for silky petal takeoff and tender portrait settling
+        float easeQuint(float x) {
+          return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+        }
 
-          // Garden gentle breathing + beat-reactive radial ripple
+        void main() {
+          // Outer petals peel off the ground first like a warm night breeze catching them
+          float radial = clamp(length(position.xz) / 13.5, 0.0, 1.0);
+          float stagger = (1.0 - radial) * 0.22 + aSeed * 0.24;
+          float mRaw = clamp((uMorph - stagger) / (1.0 - 0.46), 0.0, 1.0);
+          float m = easeQuint(mRaw);
+          vMorph = m;
+
+          // Organic gentle wind rotation (faster flutter while drifting in the breeze)
+          float flightSpin = sin(m * 3.14159265) * (1.8 + aSeed * 2.2);
+          vRot = aSeed * 6.2831853 + sin(uTime * 0.55 + aSeed * 14.0) * 0.16 + flightSpin;
+
+          // Layered night-breeze wave sweeping diagonally across the flower garden
+          float windA = sin(position.x * 0.28 + position.z * 0.22 - uTime * 1.85);
+          float windB = cos(position.x * 0.16 - position.z * 0.34 - uTime * 1.15);
+          float breeze = (windA * 0.6 + windB * 0.4) * 0.5 + 0.5;
           float distFromCenter = length(position.xz);
-          float ripple = sin(distFromCenter * 0.85 - uTime * 3.4) * 0.5 + 0.5;
-          float rippleLift = ripple * (0.18 + uBeat * 0.45) * (1.0 - m);
+          float beatWave = sin(distFromCenter * 0.65 - uTime * 2.6) * 0.5 + 0.5;
 
           vec3 gPos = position;
-          gPos.y += rippleLift + sin(uTime * 1.4 + aSeed * 18.0) * 0.08 * (1.0 - m);
+          gPos.x += windA * 0.14 * (1.0 - m);
+          gPos.y += (breeze * 0.24 + beatWave * uBeat * 0.34) * (1.0 - m);
+          gPos.z += windB * 0.14 * (1.0 - m);
 
-          // Portrait gentle living micro-float (kept tiny so facial features stay crisp)
+          // Portrait tender living breath (ultra-subtle on face, slightly freer on outer wreath)
+          float portraitRad = length((aTargetPos.xy - vec2(0.0, 11.8)) / vec2(5.6, 6.7));
+          float breathAmp = mix(0.022, 0.085, smoothstep(0.65, 1.15, portraitRad));
           vec3 pPos = aTargetPos;
-          pPos.x += sin(uTime * 0.9 + aSeed * 25.0) * 0.035;
-          pPos.y += cos(uTime * 0.8 + aSeed * 19.0) * 0.035;
+          pPos.x += sin(uTime * 0.72 + aSeed * 25.0) * breathAmp;
+          pPos.y += cos(uTime * 0.64 + aSeed * 19.0) * breathAmp;
 
-          // Interpolate position
+          // Interpolate base position
           vec3 pos = mix(gPos, pPos, m);
 
-          // Swirling vortex arc during the lift
+          // Graceful organic wind-ribbon S-curve swirl during lift
           float arc = sin(m * 3.14159265);
-          float swirlAngle = arc * (3.6 + aSeed * 2.8) * (0.55 + uVortex * 0.75);
+          float swirlAngle = arc * (2.6 + aSeed * 2.2) * (0.5 + uVortex * 0.65);
           float cs = cos(swirlAngle);
           float sn = sin(swirlAngle);
           vec2 swirledXZ = vec2(
             pos.x * cs - pos.z * sn,
             pos.x * sn + pos.z * cs
           );
-          pos.x = mix(pos.x, swirledXZ.x * (1.0 + arc * 0.28), arc);
-          pos.z = mix(pos.z, swirledXZ.y * (1.0 + arc * 0.28), arc);
-          pos.y += arc * (2.6 + aSeed * 3.2);
+          pos.x = mix(pos.x, swirledXZ.x * (1.0 + arc * 0.22), arc);
+          pos.z = mix(pos.z, swirledXZ.y * (1.0 + arc * 0.22), arc);
+          pos.y += arc * (2.2 + aSeed * 2.8) + sin(m * 6.2831853 + aSeed * 9.0) * 0.35 * arc;
 
-          // Color & size transition
-          vColor = mix(aGardenColor, aPortraitColor, smoothstep(0.25, 0.88, m));
+          // Smooth color & size transition
+          vColor = mix(aGardenColor, aPortraitColor, smoothstep(0.22, 0.88, m));
           vType = aType;
 
-          // Fairy-light twinkle (stronger in garden, softer in portrait so skin stays smooth)
-          float flicker = 0.68 + 0.34 * sin(uTime * (2.6 + aSeed * 5.2) + aSeed * 50.0);
-          float beatGlow = 1.0 + uBeat * 0.24 * ripple * (1.0 - m * 0.7);
-          vGlow = mix(flicker * beatGlow, 0.94 + 0.12 * flicker, m);
+          // Soft dew-lit fairy twinkle
+          float flicker = 0.74 + 0.26 * sin(uTime * (2.1 + aSeed * 4.2) + aSeed * 50.0);
+          float beatGlow = 1.0 + uBeat * 0.18 * breeze * (1.0 - m * 0.75);
+          vGlow = mix(flicker * beatGlow, 0.94 + 0.09 * flicker, m);
 
           float size = mix(aGardenSize, aPortraitSize, m);
           vec4 mv = modelViewMatrix * vec4(pos, 1.0);
@@ -648,16 +840,13 @@ export class HerGardenScene {
         varying float vRot;
 
         void main() {
-          // Rotate each blossom organically around its center
           vec2 p = gl_PointCoord - 0.5;
           float cs = cos(vRot);
           float sn = sin(vRot);
           vec2 rp = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs) + 0.5;
 
-          // Guard against bleeding across atlas quadrants when rotated
           if (rp.x < 0.02 || rp.x > 0.98 || rp.y < 0.02 || rp.y > 0.98) discard;
 
-          // Pick quadrant in 2x2 HD flower atlas
           float idx = floor(vType + 0.5);
           vec2 cell = vec2(mod(idx, 2.0), floor(idx / 2.0));
           vec2 uv = (rp + cell) * 0.5;
@@ -666,8 +855,7 @@ export class HerGardenScene {
           if (tex.a < 0.06) discard;
 
           vec3 col = vColor * tex.rgb * vGlow;
-          // Gentle floral bloom highlight in the garden
-          col += vColor * (1.0 - vMorph) * 0.14 * tex.a;
+          col += vColor * (1.0 - vMorph) * 0.12 * tex.a;
 
           float alpha = tex.a * mix(0.96, 0.93, vMorph);
           gl_FragColor = vec4(col, alpha);
@@ -682,7 +870,6 @@ export class HerGardenScene {
 
   _computeSizeScale() {
     const aspect = window.innerWidth / window.innerHeight;
-    // Slightly larger point size on narrow mobile viewports so portrait stays lush
     return aspect < 0.85 ? 1.18 : 1.0;
   }
 
@@ -692,6 +879,8 @@ export class HerGardenScene {
     this.revealShown = false;
     this.targetOrbitX = 0;
     this.targetOrbitY = 0;
+    this.orbitX = 0;
+    this.orbitY = 0;
   }
 
   replay() {
@@ -705,13 +894,13 @@ export class HerGardenScene {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
+      this._buildCameraPaths();
       if (this.flowerUniforms) {
         this.flowerUniforms.uSizeScale.value = this._computeSizeScale();
       }
     };
     window.addEventListener('resize', this._onResize);
 
-    // Gentle drag parallax (works for both mouse & touch)
     const onDown = (x, y) => {
       this.pointerDown = true;
       this.lastPointerX = x;
@@ -719,8 +908,7 @@ export class HerGardenScene {
     };
     const onMove = (x, y) => {
       if (!this.pointerDown) {
-        // Subtle hover parallax on desktop once portrait is revealed
-        if (this.elapsed > 13.5 && !this.isMobile) {
+        if (this.elapsed > 15.2 && !this.isMobile) {
           const nx = (x / window.innerWidth - 0.5) * 2;
           const ny = (y / window.innerHeight - 0.5) * 2;
           this.targetOrbitX = nx * 0.22;
@@ -745,19 +933,12 @@ export class HerGardenScene {
     window.addEventListener('pointercancel', onUp);
   }
 
-  _updateTimeline(t, beat) {
-    const aspect = window.innerWidth / window.innerHeight;
-    // Responsive framing distances so heart & portrait fit beautifully on phones AND desktops
-    const heartHeight = aspect < 0.85 ? 36 / Math.max(0.55, aspect * 1.25) : 27.5;
-    const portraitDist = aspect < 0.85 ? 21.5 / Math.max(0.52, aspect * 1.22) : 22.2;
+  _updateTimeline(t, dt, beat) {
+    // Silky C2-continuous phase envelopes across an unhurried ~16.5s romantic journey
+    const camSplineU = smootherstep(1.4, 15.2, t);
+    const morphT = smootherstep(8.8, 16.0, t);
+    const vortexPeak = Math.sin(clamp((t - 8.4) / 7.2, 0, 1) * Math.PI);
 
-    // Smooth phase envelopes
-    const spiralT = smoothstep(2.4, 7.6, t);
-    const liftT = smoothstep(7.4, 12.2, t);
-    const morphT = smoothstep(8.2, 13.8, t);
-    const vortexPeak = Math.sin(clamp((t - 7.6) / 5.8, 0, 1) * Math.PI);
-
-    // Update shaders
     if (this.flowerUniforms) {
       this.flowerUniforms.uTime.value = t;
       this.flowerUniforms.uMorph.value = morphT;
@@ -766,58 +947,53 @@ export class HerGardenScene {
     }
 
     this.starUniforms.uTime.value = t;
-    this.starUniforms.uOpacity.value = lerp(0.22, 0.96, smoothstep(3.5, 8.5, t));
+    this.starUniforms.uOpacity.value = lerp(0.26, 0.96, smootherstep(3.8, 9.5, t));
 
-    this.moon.material.opacity = smoothstep(4.2, 8.8, t) * 0.92;
-    this.portraitAura.material.opacity = smoothstep(10.8, 14.5, t) * 0.82;
+    this.fireflyUniforms.uTime.value = t;
+    this.moon.material.opacity = smootherstep(4.6, 9.8, t) * 0.9;
+    this.portraitAura.material.opacity = smootherstep(12.2, 16.2, t) * 0.85;
 
     this.butterflyUniforms.uTime.value = t;
-    this.butterflyUniforms.uOpacity.value = smoothstep(3.8, 6.2, t);
-    this.butterflyUniforms.uRoam.value = smoothstep(4.2, 7.6, t);
-    this.butterflyUniforms.uVortex.value = smoothstep(7.2, 10.6, t) * (1 - smoothstep(11.6, 14.2, t));
-    this.butterflyUniforms.uFrame.value = smoothstep(10.4, 14.4, t);
+    this.butterflyUniforms.uOpacity.value = smootherstep(4.0, 6.8, t);
+    this.butterflyUniforms.uRoam.value = smootherstep(4.6, 8.6, t);
+    this.butterflyUniforms.uVortex.value =
+      smootherstep(8.2, 12.0, t) * (1 - smootherstep(13.0, 16.0, t));
+    this.butterflyUniforms.uFrame.value = smootherstep(11.6, 16.2, t);
 
-    // Camera Choreography
-    // 1. Overhead heart -> spiral swoop right down into the lush HD flowers
-    const angle = spiralT * Math.PI * 2.0 + t * 0.04 * (1 - liftT);
-    const radius = lerp(5.2, 8.4, spiralT);
-    const spiralCam = new THREE.Vector3(
-      Math.sin(angle) * radius,
-      lerp(heartHeight, 1.35, Math.pow(spiralT, 0.85)),
-      Math.cos(angle) * radius
-    );
+    // Sample unified cinematic Catmull-Rom camera spline
+    this.camPosCurve.getPointAt(camSplineU, this.camPosTarget);
+    this.camLookCurve.getPointAt(camSplineU, this.camLookTarget);
 
-    const spiralLook = new THREE.Vector3(
-      0,
-      lerp(0.0, 2.8, smoothstep(4.5, 7.6, t)),
-      lerp(0.5, -1.5, spiralT)
-    );
+    // Blend in silky living breath & interactive drag parallax once arrived at portrait
+    const arriveBlend = smootherstep(13.8, 16.4, t);
+    const orbitDamp = 1 - Math.exp(-dt * 4.2);
+    this.orbitX = lerp(this.orbitX, this.targetOrbitX, orbitDamp);
+    this.orbitY = lerp(this.orbitY, this.targetOrbitY, orbitDamp);
 
-    // 2. Lift up to face her glowing floral portrait
-    this.orbitX = lerp(this.orbitX, this.targetOrbitX, 0.05);
-    this.orbitY = lerp(this.orbitY, this.targetOrbitY, 0.05);
+    if (arriveBlend > 0.001) {
+      const breatheX = Math.sin(t * 0.32) * 0.55;
+      const breatheY = Math.cos(t * 0.26) * 0.3;
+      const finalPos = new THREE.Vector3(
+        Math.sin(this.orbitX) * this.portraitDist + breatheX,
+        11.4 + this.orbitY * 6.0 + breatheY,
+        Math.cos(this.orbitX) * this.portraitDist
+      );
+      this.camPosTarget.lerp(finalPos, arriveBlend);
+      this.camLookTarget.lerp(new THREE.Vector3(0, 11.4, 0), arriveBlend);
+    }
 
-    const breatheX = Math.sin(t * 0.35) * 0.45;
-    const breatheY = Math.cos(t * 0.28) * 0.25;
+    // Critically-damped exponential camera inertia for buttery-smooth 60fps+ motion
+    const camDamp = 1 - Math.exp(-dt * 5.5);
+    this.camPosCurrent.lerp(this.camPosTarget, camDamp);
+    this.camLookCurrent.lerp(this.camLookTarget, camDamp);
 
-    const finalCam = new THREE.Vector3(
-      Math.sin(this.orbitX) * portraitDist + breatheX,
-      11.2 + this.orbitY * 6.5 + breatheY,
-      Math.cos(this.orbitX) * portraitDist
-    );
-    const finalLook = new THREE.Vector3(0, 11.2, 0);
+    this.camera.position.copy(this.camPosCurrent);
+    this.camera.lookAt(this.camLookCurrent);
 
-    const camPos = spiralCam.lerp(finalCam, liftT);
-    const lookAt = spiralLook.lerp(finalLook, liftT);
-
-    this.camera.position.copy(camPos);
-    this.camera.lookAt(lookAt);
-
-    // Notify UI callbacks
     if (this.callbacks.onProgress) {
       this.callbacks.onProgress(t);
     }
-    if (!this.revealShown && t >= 13.6) {
+    if (!this.revealShown && t >= 15.6) {
       this.revealShown = true;
       if (this.callbacks.onReveal) this.callbacks.onReveal();
     }
@@ -825,30 +1001,37 @@ export class HerGardenScene {
 
   _animate(now) {
     this.rafId = requestAnimationFrame(this._animate);
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
     if (this.playing) {
       this.elapsed += dt;
-      const beat = this.callbacks.getBeat ? this.callbacks.getBeat(this.elapsed) : 0.25;
-      this._updateTimeline(this.elapsed, beat);
+      const beat = this.callbacks.getBeat
+        ? this.callbacks.getBeat(this.elapsed)
+        : 0.25;
+      this._updateTimeline(this.elapsed, dt, beat);
     } else {
-      // Gentle idle animation behind the intro card
       const idleT = now * 0.001;
       if (this.flowerUniforms) {
         this.flowerUniforms.uTime.value = idleT;
         this.flowerUniforms.uMorph.value = 0;
-        this.flowerUniforms.uBeat.value = 0.2 + 0.15 * Math.sin(idleT * 2.0);
+        this.flowerUniforms.uBeat.value = 0.2 + 0.14 * Math.sin(idleT * 1.8);
       }
       this.starUniforms.uTime.value = idleT;
-      const aspect = window.innerWidth / window.innerHeight;
-      const heartHeight = aspect < 0.85 ? 36 / Math.max(0.55, aspect * 1.25) : 27.5;
-      this.camera.position.set(
-        Math.sin(idleT * 0.16) * 4.5,
-        heartHeight,
-        Math.cos(idleT * 0.16) * 6.5
+      this.fireflyUniforms.uTime.value = idleT;
+
+      this.camPosTarget.set(
+        Math.sin(idleT * 0.14) * 4.2,
+        this.heartHeight,
+        Math.cos(idleT * 0.14) * 6.8
       );
-      this.camera.lookAt(0, 0, 0);
+      this.camLookTarget.set(0, 0, 0.3);
+      const idleDamp = 1 - Math.exp(-dt * 3.0);
+      this.camPosCurrent.lerp(this.camPosTarget, idleDamp);
+      this.camLookCurrent.lerp(this.camLookTarget, idleDamp);
+
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.lookAt(this.camLookCurrent);
     }
 
     this.renderer.render(this.scene, this.camera);
