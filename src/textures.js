@@ -361,48 +361,48 @@ export function createButterflyWingTexture(maxAnisotropy = 4) {
     traceFn();
     ctx.clip();
 
-    // Iridescent metallic scale gradient (bright pearl near body -> rich tone -> velvet dark margin)
+    // High-contrast iridescent gradient (vivid glowing center -> deep jewel -> bold velvet black border)
     const g = ctx.createRadialGradient(
       95,
       isUpper ? 210 : 315,
-      16,
+      14,
       235,
       isUpper ? 165 : 365,
       isUpper ? 360 : 255
     );
-    g.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-    g.addColorStop(0.52, 'rgba(242, 246, 255, 0.95)');
-    g.addColorStop(0.80, 'rgba(182, 190, 215, 0.92)');
-    g.addColorStop(0.92, 'rgba(46, 38, 66, 0.94)');
-    g.addColorStop(1, 'rgba(26, 20, 42, 0.98)');
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.56, 'rgba(248, 250, 255, 0.98)');
+    g.addColorStop(0.76, 'rgba(175, 185, 215, 0.96)');
+    g.addColorStop(0.87, 'rgba(22, 16, 36, 0.98)');
+    g.addColorStop(1, 'rgba(12, 8, 22, 1)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
 
     // Subtle iridescent shimmer band across wing
     const sheen = ctx.createLinearGradient(40, isUpper ? 60 : 260, 440, isUpper ? 270 : 450);
     sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.28)');
+    sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.36)');
     sheen.addColorStop(0.6, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = sheen;
     ctx.fillRect(0, 0, size, size);
 
-    // Delicate dark botanical/butterfly wing venation
-    ctx.strokeStyle = 'rgba(32, 24, 52, 0.58)';
+    // Bold dark-velvet wing venation (reads clearly even at mid-distance)
+    ctx.strokeStyle = 'rgba(18, 12, 32, 0.84)';
     ctx.lineCap = 'round';
 
     const veins = isUpper
       ? [
-          [18, 250, 190, 128, 430, 56, 7],
-          [18, 254, 220, 165, 470, 108, 5.5],
-          [18, 260, 240, 206, 466, 174, 5],
-          [18, 266, 225, 248, 415, 236, 4.5],
-          [18, 272, 175, 272, 330, 276, 4],
+          [18, 250, 190, 128, 430, 56, 11],
+          [18, 254, 220, 165, 470, 108, 9],
+          [18, 260, 240, 206, 466, 174, 8.5],
+          [18, 266, 225, 248, 415, 236, 8],
+          [18, 272, 175, 272, 330, 276, 7],
         ]
       : [
-          [18, 278, 195, 295, 378, 344, 5.5],
-          [18, 282, 190, 338, 355, 416, 5],
-          [18, 288, 155, 372, 250, 456, 4.5],
-          [18, 294, 105, 392, 168, 452, 4],
+          [18, 278, 195, 295, 378, 344, 9],
+          [18, 282, 190, 338, 355, 416, 8.5],
+          [18, 288, 155, 372, 250, 456, 8],
+          [18, 294, 105, 392, 168, 452, 7.5],
         ];
 
     for (const [x0, y0, cx1, cy1, x2, y2, w] of veins) {
@@ -413,22 +413,22 @@ export function createButterflyWingTexture(maxAnisotropy = 4) {
       ctx.stroke();
     }
 
-    // Luminous pearl-white spots along the dark outer border
+    // Crisp luminous pearl spots along the dark velvet outer margin
     const spots = isUpper
       ? [
-          [420, 62, 14],
-          [454, 96, 13],
-          [464, 136, 12],
-          [452, 176, 11],
-          [424, 214, 10],
-          [385, 244, 9],
+          [420, 64, 20],
+          [454, 98, 18],
+          [464, 138, 17],
+          [450, 178, 16],
+          [422, 216, 15],
+          [384, 246, 14],
         ]
       : [
-          [362, 354, 11],
-          [348, 398, 11],
-          [306, 428, 10],
-          [248, 436, 10],
-          [190, 446, 9],
+          [360, 354, 16],
+          [346, 398, 16],
+          [304, 428, 15],
+          [246, 438, 15],
+          [190, 446, 14],
         ];
 
     for (const [sx, sy, sr] of spots) {

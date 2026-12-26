@@ -89,14 +89,14 @@ function generateHeartGarden(count) {
       colors[i * 3] = 1.0;
       colors[i * 3 + 1] = 0.94 + rand() * 0.06;
       colors[i * 3 + 2] = 0.97 + rand() * 0.03;
-      sizes[i] = 1.05 + rand() * 0.55;
+      sizes[i] = 1.85 + rand() * 1.05;
     } else {
       const pal = GARDEN_PALETTE[Math.floor(rand() * GARDEN_PALETTE.length)];
       const shade = 0.78 + rand() * 0.32;
       colors[i * 3] = Math.min(1, pal[0] * shade);
       colors[i * 3 + 1] = Math.min(1, pal[1] * shade);
       colors[i * 3 + 2] = Math.min(1, pal[2] * shade);
-      sizes[i] = 0.85 + rand() * 0.85;
+      sizes[i] = 1.55 + rand() * 1.45;
     }
 
     seeds[i] = rand();
@@ -384,7 +384,9 @@ export class HerGardenScene {
       aColor[i * 3 + 2] = pal[2];
 
       aSeed[i] = rand();
-      aScale[i] = 0.65 + rand() * 0.72;
+      // ~18% hero large butterflies so intricate wing veins & pearl spots are unmistakably visible!
+      const isHero = i < Math.floor(count * 0.18);
+      aScale[i] = isHero ? 1.75 + rand() * 1.05 : 0.82 + rand() * 0.72;
     }
 
     instGeo.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(aOrigin, 3));
@@ -500,9 +502,9 @@ export class HerGardenScene {
           float alpha = tex.a * uOpacity * 0.92;
           if (alpha < 0.05) discard;
 
-          // Iridescent wing coloration preserving dark veins and luminous white pearl spots
-          vec3 tinted = mix(tex.rgb * vColor * 1.15, tex.rgb * 1.15, smoothstep(0.92, 1.0, tex.r) * 0.45);
-          vec3 col = tinted * vFlapLight * (0.9 + vGlow * 0.22);
+          // Rich jewel wing coloration preserving bold dark veins and crisp white pearl spots
+          vec3 tinted = mix(tex.rgb * vColor * 0.98, tex.rgb, smoothstep(0.93, 1.0, tex.r) * 0.55);
+          vec3 col = tinted * vFlapLight * (0.85 + vGlow * 0.16);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -633,8 +635,8 @@ export class HerGardenScene {
           vec4 mv = modelViewMatrix * vec4(pos, 1.0);
           gl_Position = projectionMatrix * mv;
 
-          float distAtten = 248.0 / max(1.4, -mv.z);
-          gl_PointSize = clamp(size * uSizeScale * uPixelRatio * distAtten, 2.2, 128.0);
+          float distAtten = 270.0 / max(1.2, -mv.z);
+          gl_PointSize = clamp(size * uSizeScale * uPixelRatio * distAtten, 2.4, 210.0);
         }
       `,
       fragmentShader: `
@@ -747,7 +749,7 @@ export class HerGardenScene {
     const aspect = window.innerWidth / window.innerHeight;
     // Responsive framing distances so heart & portrait fit beautifully on phones AND desktops
     const heartHeight = aspect < 0.85 ? 36 / Math.max(0.55, aspect * 1.25) : 27.5;
-    const portraitDist = aspect < 0.85 ? 20.5 / Math.max(0.52, aspect * 1.22) : 20.2;
+    const portraitDist = aspect < 0.85 ? 21.5 / Math.max(0.52, aspect * 1.22) : 22.2;
 
     // Smooth phase envelopes
     const spiralT = smoothstep(2.4, 7.6, t);
@@ -776,12 +778,12 @@ export class HerGardenScene {
     this.butterflyUniforms.uFrame.value = smoothstep(10.4, 14.4, t);
 
     // Camera Choreography
-    // 1. Overhead heart -> spiral down into low flower field
+    // 1. Overhead heart -> spiral swoop right down into the lush HD flowers
     const angle = spiralT * Math.PI * 2.0 + t * 0.04 * (1 - liftT);
-    const radius = lerp(5.2, 11.8, spiralT);
+    const radius = lerp(5.2, 8.4, spiralT);
     const spiralCam = new THREE.Vector3(
       Math.sin(angle) * radius,
-      lerp(heartHeight, 2.35, Math.pow(spiralT, 0.85)),
+      lerp(heartHeight, 1.35, Math.pow(spiralT, 0.85)),
       Math.cos(angle) * radius
     );
 

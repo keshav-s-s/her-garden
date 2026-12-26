@@ -38,7 +38,7 @@ export const CONFIG = {
   // Performance / density tuning
   desktopPetals: 10500,
   mobilePetals: 7400,
-  desktopButterflies: 2200,
-  mobileButterflies: 1400,
+  desktopButterflies: 520,
+  mobileButterflies: 360,
   starsCount: 3800,
 };

@@ -243,8 +243,8 @@ export async function samplePortraitPetals(
     colors[i * 3 + 1] = Math.min(1, pal[1] * brightness);
     colors[i * 3 + 2] = Math.min(1, pal[2] * brightness);
 
-    sizes[i] = 0.85 + rand() * 0.95;
-    flowerTypes[i] = Math.floor(rand() * 3); // distinct cherry blossom, rose, daisy
+    sizes[i] = 1.55 + rand() * 1.45;
+    flowerTypes[i] = Math.floor(rand() * 3); // distinct HD sakura, rose, cosmos
   }
 
   return { positions, colors, sizes, flowerTypes };
