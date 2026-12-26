@@ -36,8 +36,8 @@ export const CONFIG = {
   portraitZoom: 1.12,
 
   // Performance / density tuning
-  desktopPetals: 9200,
-  mobilePetals: 6800,
+  desktopPetals: 10500,
+  mobilePetals: 7400,
   desktopButterflies: 2200,
   mobileButterflies: 1400,
   starsCount: 3800,

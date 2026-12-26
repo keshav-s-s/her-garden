@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  createButterflyWingTexture,
   createFlowerAtlasTexture,
   createMoonTexture,
   createStarTexture,
@@ -148,7 +149,7 @@ export class HerGardenScene {
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.isMobile ? 2 : 2);
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.isMobile ? 2.25 : 2.5);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setClearColor(0x04020a, 1);
@@ -161,7 +162,9 @@ export class HerGardenScene {
     this.camera.position.set(0, 27, 7);
     this.camera.lookAt(0, 0, 0);
 
-    this.flowerAtlas = createFlowerAtlasTexture();
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.flowerAtlas = createFlowerAtlasTexture(maxAniso);
+    this.butterflyWingTex = createButterflyWingTexture(maxAniso);
     this.starTex = createStarTexture();
     this.moonTex = createMoonTexture();
   }
@@ -304,31 +307,39 @@ export class HerGardenScene {
   _initButterflies() {
     const count = this.butterflyCount;
 
-    // Single butterfly wing-pair geometry (two delicate angled diamond wings)
-    // Vertex attribute aSide: -1 for left wing, +1 for right wing, 0 for center hinge
+    // UV-mapped 2-wing butterfly mesh (left & right hinged quads sampling our 512x512 HD wing texture)
+    // aSide: -1 for left wing, +1 for right wing, 0 along the center thorax hinge
     const wingVerts = new Float32Array([
-      // Left upper wing
-      0, 0.08, 0,   -0.28, 0.24, 0,   -0.24, -0.02, 0,
-      // Left lower wing
-      0, 0.02, 0,   -0.22, -0.02, 0,  -0.14, -0.22, 0,
-      // Right upper wing
-      0, 0.08, 0,    0.24, -0.02, 0,   0.28, 0.24, 0,
-      // Right lower wing
-      0, 0.02, 0,    0.14, -0.22, 0,   0.22, -0.02, 0,
+      // Right wing (2 triangles)
+      0.0,  0.34, 0.0,   0.46,  0.34, 0.0,   0.46, -0.34, 0.0,
+      0.0,  0.34, 0.0,   0.46, -0.34, 0.0,   0.0,  -0.34, 0.0,
+      // Left wing (mirrored across x = 0)
+      0.0,  0.34, 0.0,  -0.46, -0.34, 0.0,  -0.46,  0.34, 0.0,
+      0.0,  0.34, 0.0,   0.0,  -0.34, 0.0,  -0.46, -0.34, 0.0,
+    ]);
+    const wingUvs = new Float32Array([
+      // Right wing UVs (u=0 at body hinge -> u=1 at wingtip)
+      0.0, 1.0,   1.0, 1.0,   1.0, 0.0,
+      0.0, 1.0,   1.0, 0.0,   0.0, 0.0,
+      // Left wing UVs (mirrored seamlessly from the same wing texture)
+      0.0, 1.0,   1.0, 0.0,   1.0, 1.0,
+      0.0, 1.0,   0.0, 0.0,   1.0, 0.0,
     ]);
     const wingSides = new Float32Array([
+      0,  1,  1,
+      0,  1,  0,
       0, -1, -1,
-      0, -1, -1,
-      0, 1, 1,
-      0, 1, 1,
+      0,  0, -1,
     ]);
 
     const baseGeo = new THREE.BufferGeometry();
     baseGeo.setAttribute('position', new THREE.BufferAttribute(wingVerts, 3));
+    baseGeo.setAttribute('uv', new THREE.BufferAttribute(wingUvs, 2));
     baseGeo.setAttribute('aSide', new THREE.BufferAttribute(wingSides, 1));
 
     const instGeo = new THREE.InstancedBufferGeometry();
     instGeo.attributes.position = baseGeo.attributes.position;
+    instGeo.attributes.uv = baseGeo.attributes.uv;
     instGeo.attributes.aSide = baseGeo.attributes.aSide;
     instGeo.instanceCount = count;
 
@@ -373,7 +384,7 @@ export class HerGardenScene {
       aColor[i * 3 + 2] = pal[2];
 
       aSeed[i] = rand();
-      aScale[i] = 0.42 + rand() * 0.72;
+      aScale[i] = 0.65 + rand() * 0.72;
     }
 
     instGeo.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(aOrigin, 3));
@@ -388,6 +399,7 @@ export class HerGardenScene {
       uVortex: { value: 0 },
       uFrame: { value: 0 },
       uOpacity: { value: 0 },
+      uWingTex: { value: this.butterflyWingTex },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -411,13 +423,19 @@ export class HerGardenScene {
 
         varying vec3 vColor;
         varying float vGlow;
+        varying vec2 vUv;
+        varying float vFlapLight;
 
         void main() {
           vColor = aColor;
+          vUv = uv;
 
           // Wing flapping around body axis
-          float flapSpeed = 9.0 + aSeed * 7.0;
-          float flap = sin(uTime * flapSpeed + aSeed * 35.0) * 1.15;
+          float flapSpeed = 8.5 + aSeed * 6.5;
+          float flapWave = sin(uTime * flapSpeed + aSeed * 35.0);
+          float flap = flapWave * 1.12;
+          vFlapLight = 0.86 + 0.24 * abs(flapWave);
+
           vec3 localPos = position * aScale;
           float s = sin(flap * aSide);
           float c = cos(flap * aSide);
@@ -465,19 +483,27 @@ export class HerGardenScene {
             wingPos.x * sy + wingPos.z * cy
           );
 
-          vGlow = 0.65 + 0.35 * sin(uTime * 3.0 + aSeed * 30.0);
+          vGlow = 0.72 + 0.28 * sin(uTime * 3.0 + aSeed * 30.0);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(worldCenter + rotWing, 1.0);
         }
       `,
       fragmentShader: `
+        uniform sampler2D uWingTex;
         uniform float uOpacity;
         varying vec3 vColor;
         varying float vGlow;
+        varying vec2 vUv;
+        varying float vFlapLight;
 
         void main() {
-          float alpha = uOpacity * vGlow * 0.78;
-          if (alpha < 0.01) discard;
-          gl_FragColor = vec4(vColor * (1.0 + vGlow * 0.22), alpha);
+          vec4 tex = texture2D(uWingTex, vUv);
+          float alpha = tex.a * uOpacity * 0.92;
+          if (alpha < 0.05) discard;
+
+          // Iridescent wing coloration preserving dark veins and luminous white pearl spots
+          vec3 tinted = mix(tex.rgb * vColor * 1.15, tex.rgb * 1.15, smoothstep(0.92, 1.0, tex.r) * 0.45);
+          vec3 col = tinted * vFlapLight * (0.9 + vGlow * 0.22);
+          gl_FragColor = vec4(col, alpha);
         }
       `,
     });
@@ -555,6 +581,7 @@ export class HerGardenScene {
         varying float vType;
         varying float vGlow;
         varying float vMorph;
+        varying float vRot;
 
         void main() {
           // Staggered wave morph from ground heart to portrait
@@ -562,6 +589,7 @@ export class HerGardenScene {
           float m = clamp((uMorph - stagger) / (1.0 - 0.34), 0.0, 1.0);
           m = m * m * (3.0 - 2.0 * m);
           vMorph = m;
+          vRot = aSeed * 6.2831853 + sin(uTime * 0.65 + aSeed * 14.0) * 0.18;
 
           // Garden gentle breathing + beat-reactive radial ripple
           float distFromCenter = length(position.xz);
@@ -605,8 +633,8 @@ export class HerGardenScene {
           vec4 mv = modelViewMatrix * vec4(pos, 1.0);
           gl_Position = projectionMatrix * mv;
 
-          float distAtten = 235.0 / max(1.4, -mv.z);
-          gl_PointSize = clamp(size * uSizeScale * uPixelRatio * distAtten, 2.0, 96.0);
+          float distAtten = 248.0 / max(1.4, -mv.z);
+          gl_PointSize = clamp(size * uSizeScale * uPixelRatio * distAtten, 2.2, 128.0);
         }
       `,
       fragmentShader: `
@@ -615,21 +643,31 @@ export class HerGardenScene {
         varying float vType;
         varying float vGlow;
         varying float vMorph;
+        varying float vRot;
 
         void main() {
-          // Pick quadrant in 2x2 flower atlas
+          // Rotate each blossom organically around its center
+          vec2 p = gl_PointCoord - 0.5;
+          float cs = cos(vRot);
+          float sn = sin(vRot);
+          vec2 rp = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs) + 0.5;
+
+          // Guard against bleeding across atlas quadrants when rotated
+          if (rp.x < 0.02 || rp.x > 0.98 || rp.y < 0.02 || rp.y > 0.98) discard;
+
+          // Pick quadrant in 2x2 HD flower atlas
           float idx = floor(vType + 0.5);
           vec2 cell = vec2(mod(idx, 2.0), floor(idx / 2.0));
-          vec2 uv = (gl_PointCoord + cell) * 0.5;
+          vec2 uv = (rp + cell) * 0.5;
 
           vec4 tex = texture2D(uAtlas, uv);
-          if (tex.a < 0.04) discard;
+          if (tex.a < 0.06) discard;
 
           vec3 col = vColor * tex.rgb * vGlow;
           // Gentle floral bloom highlight in the garden
           col += vColor * (1.0 - vMorph) * 0.14 * tex.a;
 
-          float alpha = tex.a * mix(0.95, 0.92, vMorph);
+          float alpha = tex.a * mix(0.96, 0.93, vMorph);
           gl_FragColor = vec4(col, alpha);
         }
       `,
